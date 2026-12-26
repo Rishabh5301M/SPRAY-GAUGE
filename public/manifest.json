@@ -1,0 +1,18 @@
+{
+  "name": "SprayGauge — Precision Knapsack Calibration",
+  "short_name": "SprayGauge",
+  "description": "Global, zero-login, zero-hardware precision knapsack sprayer calibration built for smallholder farmers worldwide.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F6F1",
+  "theme_color": "#0B2E25",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

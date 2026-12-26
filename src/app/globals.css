@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #F4F6F1;
+  --color-forest-900: #0B2E25;
+  --color-forest-800: #113F32;
+  --color-forest-700: #175745;
+  --color-obsidian: #111615;
+  --color-lime-pulse: #D5F549;
+}
+
+@layer base {
+  html {
+    background-color: #F4F6F1;
+    color: #111615;
+    font-family: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #F4F6F1;
+    background-image:
+      radial-gradient(ellipse 70% 55% at 8% 0%, rgba(196, 232, 108, 0.18), transparent 60%),
+      radial-gradient(ellipse 65% 50% at 95% 4%, rgba(255, 198, 125, 0.20), transparent 58%),
+      radial-gradient(ellipse 50% 45% at 50% 100%, rgba(185, 243, 204, 0.14), transparent 65%);
+    background-attachment: fixed;
+    position: relative;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+    background-repeat: repeat;
+    background-size: 180px 180px;
+  }
+}
+
+/* Telemetry numbers always use JetBrains Mono + tabular-nums */
+.telemetry-num {
+  font-family: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glass & Instrument Surfaces */
+.glass-card {
+  background-color: rgba(255, 255, 255, 0.70);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.80);
+  border-radius: 28px;
+  box-shadow: 0 12px 40px rgba(12, 36, 26, 0.07);
+}
+
+.forest-instrument {
+  background-image: linear-gradient(135deg, #0B2E25 0%, #113F32 52%, #175745 100%);
+  color: #FFFFFF;
+  border-radius: 30px;
+  box-shadow: 0 18px 48px rgba(11, 46, 37, 0.22);
+}
+
+.obsidian-card {
+  background-color: #111615;
+  color: #FFFFFF;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 16px 40px rgba(17, 22, 21, 0.22);
+}
+
+.savings-wallet {
+  background-image: linear-gradient(135deg, #FFD1A9 0%, #FCE7B2 48%, #B9F3CC 100%);
+  color: #111615;
+  border-radius: 28px;
+  box-shadow: 0 14px 36px rgba(12, 36, 26, 0.10);
+}
+
+/* Outdoor High-Contrast Mode (WCAG AAA >= 7:1) */
+html.high-contrast {
+  background-color: #FFFFFF;
+  color: #0A0F0D;
+}
+
+html.high-contrast body {
+  background-color: #FFFFFF;
+  background-image: none;
+  color: #0A0F0D;
+}
+
+html.high-contrast body::before {
+  display: none;
+}
+
+html.high-contrast .glass-card {
+  background-color: #FFFFFF;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 2px solid #0A0F0D;
+  box-shadow: none;
+  color: #0A0F0D;
+}
+
+html.high-contrast .forest-instrument {
+  background-image: none;
+  background-color: #0A0F0D;
+  color: #FFFFFF;
+  border: 2px solid #0A0F0D;
+  box-shadow: none;
+}
+
+html.high-contrast .obsidian-card {
+  background-color: #0A0F0D;
+  color: #FFFFFF;
+  border: 2px solid #0A0F0D;
+  box-shadow: none;
+}
+
+html.high-contrast .savings-wallet {
+  background-image: none;
+  background-color: #FFFFFF;
+  color: #0A0F0D;
+  border: 3px solid #0A0F0D;
+  box-shadow: none;
+}
+
+html.high-contrast .hc-muted {
+  color: #0A0F0D !important;
+  opacity: 1 !important;
+}
+
+html.high-contrast .obsidian-card .hc-muted,
+html.high-contrast .forest-instrument .hc-muted {
+  color: #FFFFFF !important;
+  opacity: 1 !important;
+}
+
+html.high-contrast button:focus-visible,
+html.high-contrast a:focus-visible,
+html.high-contrast select:focus-visible,
+html.high-contrast input:focus-visible {
+  outline: 3px solid #0A0F0D;
+  outline-offset: 2px;
+}
+
+@keyframes limePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(213, 245, 73, 0.55), 0 0 18px rgba(213, 245, 73, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(213, 245, 73, 0.12), 0 0 26px rgba(213, 245, 73, 0.55);
+  }
+}
+
+.lime-glow-btn {
+  animation: limePulse 3.2s ease-in-out infinite;
+}
+
+html.high-contrast .lime-glow-btn {
+  animation: none;
+  background-color: #D5F549 !important;
+  color: #0A0F0D !important;
+  border: 2px solid #0A0F0D !important;
+}
+
+/* Field-Ready 1-Page Black & White Mix Card Print Styles */
+@media print {
+  @page {
+    margin: 12mm;
+    size: auto;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  body::before,
+  header,
+  nav,
+  .print\:hidden {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .glass-card,
+  .obsidian-card,
+  .savings-wallet,
+  .forest-instrument {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    border: 1.5px solid #000000 !important;
+    border-radius: 12px !important;
+    break-inside: avoid;
+  }
+
+  .print-mix-card * {
+    color: #000000 !important;
+    text-shadow: none !important;
+  }
+}
