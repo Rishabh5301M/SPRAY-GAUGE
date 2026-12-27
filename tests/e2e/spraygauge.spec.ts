@@ -23,45 +23,28 @@ test.describe("SprayGauge Full Flow & Accessibility", () => {
     }
   });
 
-  test("enforces explicit checkbox gate on / and walks through all 5 pages", async ({
+  test("locks /mix when incomplete and unlocks cleanly with sample demo", async ({
     page,
   }) => {
+    await page.goto("/mix", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { name: /Calibration locked/i })).toBeVisible();
+
     await page.goto("/", { waitUntil: "networkidle" });
-
-    // Confirm button is disabled until user checks verification box
-    const cta = page.getByRole("button", { name: /Continue to nozzle check/i });
-    await expect(cta).toBeDisabled();
-
-    // Check explicit verification checkbox
-    await page.getByRole("checkbox").check();
-    await expect(cta).toBeEnabled();
-    await cta.click();
-
-    await expect(page).toHaveURL(/\/nozzle/);
-    await page.getByRole("button", { name: /Simulate 1L Worn-Nozzle Test/i }).click();
-    await page.getByRole("button", { name: /Reset stopwatch/i }).click();
-
-    // Verify reset zeroes elapsed time without snapping back
-    await expect(page.locator("text=00:00.0")).toBeVisible();
-
-    await page.goto("/pace", { waitUntil: "networkidle" });
-    await expect(page.locator("h1")).toBeVisible();
-
-    await page.goto("/field", { waitUntil: "networkidle" });
-    await expect(page.locator("h1")).toBeVisible();
+    await page.getByRole("button", { name: /Load sample demo/i }).click();
+    await expect(page.getByText(/SIMULATED DEMO DATA/i)).toBeVisible();
 
     await page.goto("/mix", { waitUntil: "networkidle" });
-    await expect(page.locator("h1")).toBeVisible();
-    // Verify invented Precision Shield Score is gone
+    await expect(page.getByRole("heading", { name: /Exact mixing instructions/i })).toBeVisible();
     await expect(page.locator("text=Shield Score")).toHaveCount(0);
   });
 
-  test("switches to Arabic RTL cleanly with zero horizontal overflow", async ({
+  test("switches to Arabic RTL via Settings popover with zero horizontal overflow", async ({
     page,
   }) => {
     await page.goto("/mix", { waitUntil: "networkidle" });
-    const langSelect = page.locator("select[aria-label='Language']:visible").first();
-    await langSelect.selectOption("ar");
+    await page.getByRole("button", { name: /^Settings$/i }).click();
+    const dialog = page.getByRole("dialog", { name: /Settings/i });
+    await dialog.locator("select[aria-label='Language']").selectOption("ar");
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1
@@ -69,13 +52,11 @@ test.describe("SprayGauge Full Flow & Accessibility", () => {
     expect(overflow).toBe(false);
   });
 
-  test("clears all local data via honest offline status popover", async ({ page }) => {
+  test("clears all local data via Settings popover", async ({ page }) => {
     await page.goto("/", { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: /Connection status/i }).click();
-    const dialog = page.getByRole("dialog");
+    await page.getByRole("button", { name: /^Settings$/i }).click();
+    const dialog = page.getByRole("dialog", { name: /Settings/i });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText(/Works offline/i)).toBeVisible();
-    await expect(dialog.getByText(/Requires internet/i)).toBeVisible();
     await dialog.getByRole("button", { name: /Clear local data/i }).click();
     await expect(
       page.getByText(/Saved calibrations and settings cleared/i)

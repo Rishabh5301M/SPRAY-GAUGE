@@ -146,8 +146,8 @@ export function SunlitHeroBanner() {
             Calibrate your knapsack sprayer.
           </h1>
 
-          <p className="text-white/90 text-sm sm:text-base max-w-xl leading-relaxed font-medium">
-            Read the label, measure nozzle flow and walking pace, then calculate water and product per tank. Always check every number against the physical bottle.
+          <p className="text-white/95 text-sm sm:text-base max-w-xl leading-relaxed font-medium">
+            A verified, offline-first calibration and safety companion that helps smallholder farmers measure their sprayer, interpret product-label instructions, and prepare a traceable application plan.
           </p>
         </motion.div>
 

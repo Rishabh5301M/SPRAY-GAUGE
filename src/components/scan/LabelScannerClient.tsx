@@ -433,7 +433,9 @@ export function LabelScannerClient() {
               setIsDragging(false);
               handleFileSelected(e.dataTransfer.files?.[0]);
             }}
-            className={`relative overflow-hidden rounded-[24px] aspect-[4/3] bg-[#0B2E25] flex items-center justify-center transition-all ${
+            className={`relative overflow-hidden rounded-[22px] ${
+              webcamActive || scan.labelImageDataUrl ? "aspect-[4/3]" : "min-h-[180px]"
+            } bg-[#0B2E25] flex items-center justify-center transition-all ${
               isDragging ? "ring-4 ring-[#22C55E]" : ""
             }`}
           >
