@@ -27,16 +27,19 @@ export function NozzleWearGauge({ wearPercent, status }: NozzleWearGaugeProps) {
   const minVal = -10;
   const maxVal = 40;
 
-  const clampedVal = Math.max(minVal, Math.min(maxVal, wearPercent));
+  const clampedVal =
+    status === "not_measured" ? minVal : Math.max(minVal, Math.min(maxVal, wearPercent));
   const progress = (clampedVal - minVal) / (maxVal - minVal);
   const needleDeg = startDeg + progress * sweepDeg;
 
   const statusMeta =
-    status === "replace"
-      ? { label: "REPLACE TIP", color: "#EF4444", pillBg: "rgba(239,68,68,0.22)", pillText: "#FECACA" }
-      : status === "warning"
-        ? { label: "WORN • WATCH", color: "#F59E0B", pillBg: "rgba(245,158,11,0.24)", pillText: "#FDE68A" }
-        : { label: "HEALTHY TIP", color: "#34D399", pillBg: "rgba(52,211,153,0.22)", pillText: "#A7F3D0" };
+    status === "not_measured"
+      ? { label: "NOT MEASURED", color: "#94A3B8", pillBg: "rgba(148,163,184,0.22)", pillText: "#E2E8F0" }
+      : status === "replace"
+        ? { label: "REPLACE TIP", color: "#EF4444", pillBg: "rgba(239,68,68,0.22)", pillText: "#FECACA" }
+        : status === "warning"
+          ? { label: "WORN • WATCH", color: "#F59E0B", pillBg: "rgba(245,158,11,0.24)", pillText: "#FDE68A" }
+          : { label: "HEALTHY TIP", color: "#34D399", pillBg: "rgba(52,211,153,0.22)", pillText: "#A7F3D0" };
 
   const degToRad = (deg: number) => (deg * Math.PI) / 180;
 
@@ -46,7 +49,10 @@ export function NozzleWearGauge({ wearPercent, status }: NozzleWearGaugeProps) {
     return "#34D399";
   };
 
-  const formattedPct = `${wearPercent >= 0 ? "+" : ""}${wearPercent.toFixed(1)}%`;
+  const formattedPct =
+    status === "not_measured"
+      ? "—"
+      : `${wearPercent >= 0 ? "+" : ""}${wearPercent.toFixed(1)}%`;
 
   return (
     <div className="w-full max-w-[360px] mx-auto flex flex-col items-center">
@@ -150,7 +156,16 @@ export function NozzleWearGauge({ wearPercent, status }: NozzleWearGaugeProps) {
       <div className="-mt-10 relative z-10 flex flex-col items-center text-center pointer-events-none">
         <div
           className="telemetry-num text-4xl sm:text-[42px] font-extrabold tracking-tight leading-none"
-          style={{ color: status === "healthy" ? "#D5F549" : status === "warning" ? "#FDE68A" : "#FCA5A5" }}
+          style={{
+            color:
+              status === "not_measured"
+                ? "#E2E8F0"
+                : status === "healthy"
+                  ? "#D5F549"
+                  : status === "warning"
+                    ? "#FDE68A"
+                    : "#FCA5A5",
+          }}
         >
           {formattedPct}
         </div>

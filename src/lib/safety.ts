@@ -224,3 +224,67 @@ export function detectRestrictedChemical(
 export function getWhoClassInfo(code: WhoHazardClass): WhoClassInfo {
   return WHO_HAZARD_CLASSES[code] ?? WHO_HAZARD_CLASSES.II;
 }
+
+export interface ThreePartSafetyScreening {
+  whoHazard: {
+    code: WhoHazardClass | null;
+    label: string;
+    source: string;
+    lastUpdated: string;
+  };
+  internationalRestriction: {
+    possibleMatch: boolean;
+    matchedEntry: RestrictedHhpEntry | null;
+    note: string;
+    source: string;
+    lastUpdated: string;
+  };
+  localRegistration: {
+    countryCode: string;
+    verified: boolean;
+    note: string;
+  };
+}
+
+/**
+ * Separates chemical safety screening into 3 distinct, honest concepts:
+ * 1. WHO Hazard Classification (acute toxicity reference)
+ * 2. International Restriction Screening (possible match — never claims a universal global ban)
+ * 3. Local Registration Status (explicitly unverified against national registry)
+ */
+export function screenChemicalSafety(params: {
+  productName: string;
+  activeIngredient: string | null;
+  rawLabelText?: string;
+  whoClass: WhoHazardClass | null;
+  countryCode?: string;
+}): ThreePartSafetyScreening {
+  const { productName, activeIngredient, rawLabelText = "", whoClass, countryCode = "GLOBAL" } = params;
+  const info = whoClass ? getWhoClassInfo(whoClass) : null;
+  const match = detectRestrictedChemical(
+    `${productName} ${activeIngredient ?? ""} ${rawLabelText}`
+  );
+
+  return {
+    whoHazard: {
+      code: whoClass,
+      label: info ? info.bandLabel : "Not specified — verify on physical label",
+      source: WHO_SAFETY_PROVENANCE.reference,
+      lastUpdated: WHO_SAFETY_PROVENANCE.lastVerifiedDate,
+    },
+    internationalRestriction: {
+      possibleMatch: match !== null,
+      matchedEntry: match,
+      note: match
+        ? "Possible restricted-chemical match — verify with official local authority."
+        : "No match found in this reference list. Always confirm legality locally.",
+      source: "Rotterdam / Stockholm Convention reference summaries",
+      lastUpdated: WHO_SAFETY_PROVENANCE.lastVerifiedDate,
+    },
+    localRegistration: {
+      countryCode,
+      verified: false,
+      note: "Not verified against national registry — check local authority.",
+    },
+  };
+}

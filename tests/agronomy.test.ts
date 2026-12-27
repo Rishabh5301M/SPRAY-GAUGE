@@ -157,15 +157,17 @@ describe("FAO Knapsack Calibration Math", () => {
     expect(() => calcApplicationRateLha(0.8, 50, 0)).toThrow();
   });
 
-  it("computes partial-tank zero-waste mix plan and bottle-cap fractions", () => {
+  it("computes partial-tank zero-waste mix plan and exact bottle-cap math (v2.0.0)", () => {
     // Plot: 0.25 ha, App rate: 200 L/ha => 50 L total spray
     // Tank: 16 L => 3 full tanks (48 L) + 1 partial tank (2 L = 12.5%)
     // Label rate: 2.0 L/ha => total chemical 0.5 L
     // Per full 16L tank: 2.0 / 200 * 16 = 0.16 L = 160 mL
-    // Cap size: 50 mL => 3 full caps + 0.2 fraction
-    const plan = calcMixPlan({
-      labelRatePerHa: 2.0,
+    // Cap size: 50 mL => 3 full caps + 10 mL (20.0%)
+    const res = calcMixPlan({
+      labelVerified: true,
+      labelRateValue: 2.0,
       unit: "L/ha",
+      rateBasis: "per_hectare",
       plotAreaHa: 0.25,
       tankLiters: 16,
       applicationRateLha: 200,
@@ -173,7 +175,13 @@ describe("FAO Knapsack Calibration Math", () => {
       pricePerLiterOrKg: 20,
       measuredLpm: 1.024,
       ratedLpm: 0.8,
+      paceMpm: 50,
+      applicationMethod: "broadcast",
     });
+
+    expect(res.status).toBe("ready");
+    if (res.status !== "ready") return;
+    const plan = res.plan;
 
     expect(plan.totalSprayLiters).toBeCloseTo(50, 5);
     expect(plan.fullTanks).toBe(3);
@@ -187,44 +195,65 @@ describe("FAO Knapsack Calibration Math", () => {
     expect(plan.totalChemicalNeeded).toBeCloseTo(0.5, 6);
 
     expect(plan.fullCapsPerTank).toBe(3);
-    expect(plan.partialCapFraction).toBeCloseTo(0.2, 5);
+    expect(plan.remainderMlPerTank).toBeCloseTo(10, 2);
+    expect(plan.remainderPercentPerTank).toBeCloseTo(20, 1);
     expect(plan.overApplicationPercentPrevented).toBeCloseTo(28, 4);
-    // Waste prevented = 0.5 * 0.28 (0.14 L) + rounded-up partial tank waste (0.16 - 0.02 = 0.14 L) = 0.28 L
-    expect(plan.wastePreventedAmount).toBeCloseTo(0.28, 5);
-    expect(plan.moneySaved).toBeCloseTo(5.6, 4);
+    // Strict measured nozzle waste only (no double-counting with partial tank!): 0.5 * 0.28 = 0.14 L
+    expect(plan.measuredNozzleWasteAmount).toBeCloseTo(0.14, 5);
+    expect(plan.wastePreventedAmount).toBeCloseTo(0.14, 5);
+    expect(plan.illustrativeFullLastTankDiff).toBeCloseTo(0.14, 5);
+    expect(plan.moneySaved).toBeCloseTo(2.8, 4);
   });
 
   it("handles exact full tanks with zero partial tank", () => {
-    const plan = calcMixPlan({
-      labelRatePerHa: 1.0,
+    const res = calcMixPlan({
+      labelVerified: true,
+      labelRateValue: 1.0,
       unit: "L/ha",
+      rateBasis: "per_hectare",
       plotAreaHa: 0.4,
       tankLiters: 20,
       applicationRateLha: 200,
       capSizeMl: 25,
       pricePerLiterOrKg: 10,
+      measuredLpm: 0.8,
+      ratedLpm: 0.8,
+      paceMpm: 50,
+      applicationMethod: "broadcast",
     });
+
+    expect(res.status).toBe("ready");
+    if (res.status !== "ready") return;
+    const plan = res.plan;
 
     expect(plan.totalSprayLiters).toBeCloseTo(80, 5);
     expect(plan.fullTanks).toBe(4);
     expect(plan.partialTankLiters).toBe(0);
     expect(plan.hasPartialTank).toBe(false);
     expect(plan.fullCapsPerTank).toBe(4);
-    expect(plan.partialCapFraction).toBe(0);
+    expect(plan.remainderMlPerTank).toBe(0);
   });
 
-  it("rejects invalid zero or negative mix plan inputs", () => {
-    expect(() =>
-      calcMixPlan({
-        labelRatePerHa: 0,
-        unit: "L/ha",
-        plotAreaHa: 1,
-        tankLiters: 16,
-        applicationRateLha: 200,
-        capSizeMl: 40,
-        pricePerLiterOrKg: 10,
-      })
-    ).toThrow();
+  it("blocks invalid zero or negative mix plan inputs", () => {
+    const res = calcMixPlan({
+      labelVerified: true,
+      labelRateValue: 0,
+      unit: "L/ha",
+      rateBasis: "per_hectare",
+      plotAreaHa: 1,
+      tankLiters: 16,
+      applicationRateLha: 200,
+      capSizeMl: 40,
+      pricePerLiterOrKg: 10,
+      measuredLpm: 0.8,
+      ratedLpm: 0.8,
+      paceMpm: 50,
+      applicationMethod: "broadcast",
+    });
+    expect(res.status).toBe("blocked");
+    if (res.status === "blocked") {
+      expect(res.blockers).toContain("missing_rate");
+    }
   });
 });
 

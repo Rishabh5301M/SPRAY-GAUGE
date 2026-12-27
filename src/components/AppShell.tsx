@@ -25,6 +25,7 @@ import {
 import { useCalibrationStore } from "@/store/useCalibrationStore";
 import { LANGUAGES, getDictionary, getLanguageMeta } from "@/lib/i18n";
 import { CURRENCIES } from "@/lib/currencies";
+import { verifyOfflineCache, type OfflineCacheReport } from "@/lib/sw-check";
 
 interface NavItem {
   href: string;
@@ -46,12 +47,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [offlineOpen, setOfflineOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [clearToast, setClearToast] = useState<string | null>(null);
+  const [cacheReport, setCacheReport] = useState<OfflineCacheReport | null>(null);
 
   const language = useCalibrationStore((s) => s.language);
   const currencyCode = useCalibrationStore((s) => s.currencyCode);
   const unitSystem = useCalibrationStore((s) => s.unitSystem);
   const highContrast = useCalibrationStore((s) => s.highContrast);
   const largeText = useCalibrationStore((s) => s.largeText);
+  const isSimulatedDemo = useCalibrationStore((s) => s.isSimulatedDemo);
   const scan = useCalibrationStore((s) => s.scan);
 
   const setLanguage = useCalibrationStore((s) => s.setLanguage);
@@ -64,6 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    verifyOfflineCache().then(setCacheReport).catch(() => {});
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
     window.addEventListener("online", goOnline);
@@ -369,7 +373,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <div className="space-y-2 border-t border-[#111615]/10 pt-2.5">
                     <div>
                       <div className="font-bold">{dict.offline.engineTitle}</div>
-                      <div className="text-[#166534] font-semibold">{dict.offline.engineValue}</div>
+                      <div className={cacheReport?.allCached ? "text-[#166534] font-semibold" : "text-[#92400E] font-semibold"}>
+                        {cacheReport?.allCached
+                          ? `Verified cached (${cacheReport.cachedRoutes.length}/5 routes)`
+                          : `Not fully cached yet (${cacheReport?.cachedRoutes.length ?? 0}/5 routes)`}
+                      </div>
                     </div>
                     <div>
                       <div className="font-bold">{dict.offline.ocrTitle}</div>
@@ -401,6 +409,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* MAIN PAGE CONTENT */}
         <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 lg:px-6 pt-4 pb-28 lg:pb-12">
+          {isSimulatedDemo && (
+            <div
+              role="alert"
+              className="mb-4 rounded-2xl bg-[#FEF3C7] border-2 border-[#D97706] text-[#78350F] px-4 py-3 text-xs sm:text-sm font-extrabold flex items-center justify-between gap-3"
+            >
+              <span>SIMULATED DEMO DATA — Sample figures only. Not a real bottle or physical catch test.</span>
+            </div>
+          )}
           {clearToast && (
             <div
               role="status"

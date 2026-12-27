@@ -151,9 +151,11 @@ describe("P0 Mass vs Volume Guard & Honest Impact Math", () => {
   });
 
   it("defaults uncalibrated baseline overdose to 0 (no fabricated 20% assumption)", () => {
-    const plan = calcMixPlan({
-      labelRatePerHa: 1.0,
+    const res = calcMixPlan({
+      labelVerified: true,
+      labelRateValue: 1.0,
       unit: "L/ha",
+      rateBasis: "per_hectare",
       plotAreaHa: 0.4,
       tankLiters: 20,
       applicationRateLha: 200,
@@ -161,16 +163,22 @@ describe("P0 Mass vs Volume Guard & Honest Impact Math", () => {
       pricePerLiterOrKg: 10,
       measuredLpm: 0.8,
       ratedLpm: 0.8,
+      paceMpm: 50,
+      applicationMethod: "broadcast",
     });
-    expect(plan.overApplicationPercentPrevented).toBe(0);
-    expect(plan.wastePreventedAmount).toBe(0);
-    expect(plan.moneySaved).toBe(0);
+    expect(res.status).toBe("ready");
+    if (res.status !== "ready") return;
+    expect(res.plan.overApplicationPercentPrevented).toBe(0);
+    expect(res.plan.wastePreventedAmount).toBe(0);
+    expect(res.plan.moneySaved).toBe(0);
   });
 
   it("returns zero monetary savings when price is 0 even with worn nozzle", () => {
-    const plan = calcMixPlan({
-      labelRatePerHa: 2.0,
+    const res = calcMixPlan({
+      labelVerified: true,
+      labelRateValue: 2.0,
       unit: "L/ha",
+      rateBasis: "per_hectare",
       plotAreaHa: 0.25,
       tankLiters: 16,
       applicationRateLha: 200,
@@ -178,9 +186,13 @@ describe("P0 Mass vs Volume Guard & Honest Impact Math", () => {
       pricePerLiterOrKg: 0,
       measuredLpm: 1.024,
       ratedLpm: 0.8,
+      paceMpm: 50,
+      applicationMethod: "broadcast",
     });
-    expect(plan.overApplicationPercentPrevented).toBeCloseTo(28, 4);
-    expect(plan.moneySaved).toBe(0);
+    expect(res.status).toBe("ready");
+    if (res.status !== "ready") return;
+    expect(res.plan.overApplicationPercentPrevented).toBeCloseTo(28, 4);
+    expect(res.plan.moneySaved).toBe(0);
   });
 
   it("includes WHO/FAO safety provenance metadata", () => {
@@ -219,11 +231,12 @@ describe("State Management & Persistence Hardening", () => {
     });
     useCalibrationStore.getState().resetNozzleMeasurement();
     const after = useCalibrationStore.getState().nozzle;
-    expect(after.durationSec).toBe(0);
+    expect(after.durationSec).toBeNull();
     expect(after.trials).toEqual([]);
   });
 
   it("clearAllLocalData resets store and clears history", async () => {
+    useCalibrationStore.getState().loadJudgeDemoScenario();
     useCalibrationStore.getState().saveCurrentSessionToHistory("Test plot");
     expect(useCalibrationStore.getState().history.length).toBeGreaterThan(0);
     await useCalibrationStore.getState().clearAllLocalData();

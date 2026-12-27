@@ -1,41 +1,63 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { detectRestrictedChemical } from "@/lib/safety";
+import { screenChemicalSafety } from "@/lib/safety";
 import {
   createRateLimiter,
   validateImageUpload,
-  type LabelFieldStatuses,
 } from "@/lib/label-validation";
 
-// Strictly nullable schema — NEVER fabricate defaults for unreadable label fields
-const ParsedLabelSchema = z.object({
+// Expanded v2.0.0 schema: EVERY unreadable field MUST return null (zero fabricated defaults)
+const ParsedLabelV2Schema = z.object({
   productName: z.string().min(1).nullable(),
-  activeIngredient: z.string().min(1).nullable(),
+  activeIngredientAndConcentration: z.string().min(1).nullable(),
   formulation: z.string().min(1).nullable(),
-  labelRatePerHa: z.number().finite().positive().nullable(),
-  unit: z.enum(["mL", "g", "fl oz"]).nullable(),
+  applicationRateValue: z.number().finite().positive().nullable(),
+  applicationRateUnit: z.string().min(1).nullable(),
+  rateBasis: z
+    .enum([
+      "per_hectare",
+      "per_acre",
+      "per_100l_water",
+      "per_l_water",
+      "per_tank",
+      "seed_treatment",
+      "concentration_only",
+      "unknown",
+    ])
+    .nullable(),
   targetCrop: z.string().min(1).nullable(),
+  targetPest: z.string().min(1).nullable(),
   whoClass: z.enum(["Ia", "Ib", "II", "III", "U"]).nullable(),
-  preHarvestIntervalDays: z.number().finite().nonnegative().max(365).nullable(),
-  warnings: z.array(z.string()).default([]),
+  phiDays: z.number().finite().nonnegative().max(365).nullable(),
+  reiHours: z.number().finite().nonnegative().max(720).nullable(),
+  labelPpe: z.array(z.string()).nullable(),
+  registrationNumber: z.string().min(1).nullable(),
+  otherRestrictions: z.array(z.string()).nullable(),
 });
+
+type V2FieldStatus = "text_found" | "needs_verification" | "unreadable";
 
 const labelRateLimiter = createRateLimiter({ maxRequests: 12, windowMs: 60_000 });
 
 const GEMINI_SYSTEM_PROMPT = `You are SprayGauge Vision, an agricultural pesticide label extraction engine.
 Extract ONLY clearly legible dosage and safety details from the bottle label image.
-CRITICAL SAFETY RULE: NEVER guess, infer, or fabricate a default value. If ANY field is missing, blurry, obstructed, or uncertain, return JSON null for that field.
-Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):
+CRITICAL SAFETY RULE: NEVER guess, infer, or fabricate a default value. If ANY field is missing, blurry, obstructed, or uncertain, return JSON null.
+Return ONLY valid JSON matching this exact schema (no markdown fences):
 {
   "productName": string | null,
-  "activeIngredient": string | null,
+  "activeIngredientAndConcentration": string | null,
   "formulation": string | null,
-  "labelRatePerHa": number | null (if given in L/ha multiply by 1000 and set unit to "mL"; if kg/ha multiply by 1000 and set unit to "g"; if fl oz/ac multiply by 2.471 and set unit to "fl oz"),
-  "unit": "mL" | "g" | "fl oz" | null,
+  "applicationRateValue": number | null,
+  "applicationRateUnit": string | null,
+  "rateBasis": "per_hectare" | "per_acre" | "per_100l_water" | "per_l_water" | "per_tank" | "seed_treatment" | "concentration_only" | "unknown" | null,
   "targetCrop": string | null,
+  "targetPest": string | null,
   "whoClass": "Ia" | "Ib" | "II" | "III" | "U" | null,
-  "preHarvestIntervalDays": number | null,
-  "warnings": string[] (list unreadable/obstructed label sections or safety warnings)
+  "phiDays": number | null,
+  "reiHours": number | null,
+  "labelPpe": string[] | null,
+  "registrationNumber": string | null,
+  "otherRestrictions": string[] | null
 }`;
 
 function getClientIp(req: NextRequest): string {
@@ -80,7 +102,6 @@ function safeParseJsonFromText(text: string): unknown {
 }
 
 export async function POST(req: NextRequest) {
-  // 1. In-memory sliding-window per-IP rate limit (12 req/min)
   const ip = getClientIp(req);
   const limit = labelRateLimiter.check(ip);
   if (!limit.allowed) {
@@ -110,7 +131,6 @@ export async function POST(req: NextRequest) {
       if (file instanceof File) {
         mimeType = file.type || "";
         byteLength = file.size;
-        // Validate MIME & size BEFORE reading buffer into memory
         const check = validateImageUpload(mimeType, byteLength);
         if (!check.ok) {
           return NextResponse.json(
@@ -160,7 +180,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Enforce MIME allowlist & 4 MB size limit
     const uploadCheck = validateImageUpload(mimeType, byteLength);
     if (!uploadCheck.ok) {
       return NextResponse.json(
@@ -176,7 +195,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Keep GEMINI_API_KEY strictly server-only
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey || apiKey.trim().length === 0) {
       return NextResponse.json(
@@ -184,13 +202,15 @@ export async function POST(req: NextRequest) {
           ok: false,
           code: "AI_NOT_CONFIGURED",
           fallbackToOcr: true,
-          reason: "AI photo scanning is not configured on this server. Using on-device text reading instead.",
+          reason:
+            "AI photo scanning is not configured on this server. Using on-device text reading instead.",
         },
         { status: 200 }
       );
     }
 
-    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    // Updated default Gemini model from deprecated gemini-2.5-flash to gemini-3.5-flash-lite
+    const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -232,8 +252,8 @@ export async function POST(req: NextRequest) {
           fallbackToOcr: true,
           reason:
             geminiRes.status === 429
-              ? "Upstream Vision API rate limit reached — switching to local browser OCR."
-              : `Vision API unavailable (HTTP ${geminiRes.status}) — switching to local browser OCR.`,
+              ? "Upstream Vision API rate limit reached. Using on-device text reading instead."
+              : `Vision API unavailable (HTTP ${geminiRes.status}). Using on-device text reading instead.`,
         },
         { status: 200 }
       );
@@ -257,45 +277,51 @@ export async function POST(req: NextRequest) {
           ok: false,
           code: "EMPTY_MODEL_RESPONSE",
           fallbackToOcr: true,
-          reason: "Vision model returned empty text — switching to local browser OCR.",
+          reason: "Vision model returned empty text. Using on-device text reading instead.",
         },
         { status: 200 }
       );
     }
 
     const jsonCandidate = safeParseJsonFromText(rawText);
-    const parsed = ParsedLabelSchema.parse(jsonCandidate);
+    const parsed = ParsedLabelV2Schema.parse(jsonCandidate);
 
-    const hhpMatch = detectRestrictedChemical(
-      `${parsed.productName ?? ""} ${parsed.activeIngredient ?? ""}`
-    );
-
-    const warnings = [...parsed.warnings];
-    if (hhpMatch) {
-      warnings.unshift(
-        `GLOBAL HHP ALERT: ${hhpMatch.name} (${hhpMatch.status.replace("_", " ")}) — ${hhpMatch.reason}`
-      );
-    }
-
-    const fieldStatuses: LabelFieldStatuses = {
-      labelRatePerHa: parsed.labelRatePerHa !== null ? "needs_review" : "unreadable",
-      activeIngredient: parsed.activeIngredient !== null ? "needs_review" : "unreadable",
-      whoClass: parsed.whoClass !== null ? "needs_review" : "unreadable",
-      preHarvestIntervalDays:
-        parsed.preHarvestIntervalDays !== null ? "needs_review" : "unreadable",
+    const fieldStatuses: Record<keyof typeof parsed, V2FieldStatus> = {
+      productName: parsed.productName !== null ? "needs_verification" : "unreadable",
+      activeIngredientAndConcentration:
+        parsed.activeIngredientAndConcentration !== null ? "needs_verification" : "unreadable",
+      formulation: parsed.formulation !== null ? "needs_verification" : "unreadable",
+      applicationRateValue:
+        parsed.applicationRateValue !== null ? "needs_verification" : "unreadable",
+      applicationRateUnit:
+        parsed.applicationRateUnit !== null ? "needs_verification" : "unreadable",
+      rateBasis: parsed.rateBasis !== null ? "needs_verification" : "unreadable",
+      targetCrop: parsed.targetCrop !== null ? "needs_verification" : "unreadable",
+      targetPest: parsed.targetPest !== null ? "needs_verification" : "unreadable",
+      whoClass: parsed.whoClass !== null ? "needs_verification" : "unreadable",
+      phiDays: parsed.phiDays !== null ? "needs_verification" : "unreadable",
+      reiHours: parsed.reiHours !== null ? "needs_verification" : "unreadable",
+      labelPpe: parsed.labelPpe !== null ? "needs_verification" : "unreadable",
+      registrationNumber:
+        parsed.registrationNumber !== null ? "needs_verification" : "unreadable",
+      otherRestrictions:
+        parsed.otherRestrictions !== null ? "needs_verification" : "unreadable",
     };
+
+    const safetyScreening = screenChemicalSafety({
+      productName: parsed.productName ?? "",
+      activeIngredient: parsed.activeIngredientAndConcentration,
+      whoClass: parsed.whoClass,
+    });
 
     return NextResponse.json(
       {
         ok: true,
         source: "gemini",
         model,
-        data: {
-          ...parsed,
-          fieldStatuses,
-          warnings,
-        },
-        hhpMatch,
+        data: parsed,
+        fieldStatuses,
+        safetyScreening,
       },
       { status: 200 }
     );
@@ -307,7 +333,7 @@ export async function POST(req: NextRequest) {
         ok: false,
         code: "PARSE_ERROR",
         fallbackToOcr: true,
-        reason: `${message} — switching to local browser OCR.`,
+        reason: `${message} — using on-device text reading instead.`,
       },
       { status: 200 }
     );

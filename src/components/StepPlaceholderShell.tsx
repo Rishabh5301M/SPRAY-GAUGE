@@ -109,7 +109,7 @@ export function StepPlaceholderShell({
             Nozzle Flow & Wear
           </div>
           <div className="telemetry-num text-2xl font-bold text-[#111615]">
-            {telemetry.flowRateLpm.toFixed(2)} L/min
+            {telemetry.flowRateLpm !== null ? `${telemetry.flowRateLpm.toFixed(2)} L/min` : "Not measured"}
           </div>
           <div
             className={`inline-flex items-center gap-1 text-xs font-bold ${
@@ -137,10 +137,10 @@ export function StepPlaceholderShell({
             Application Rate
           </div>
           <div className="telemetry-num text-2xl font-bold text-[#111615]">
-            {telemetry.applicationRateLha.toFixed(0)} L/ha
+            {telemetry.applicationRateLha !== null ? `${telemetry.applicationRateLha.toFixed(0)} L/ha` : "Not measured"}
           </div>
           <div className="text-xs text-[#111615]/65 hc-muted telemetry-num">
-            {telemetry.speedMpm.toFixed(0)} m/min • {telemetry.stepsPerMin.toFixed(0)} spm
+            {telemetry.speedMpm !== null ? `${telemetry.speedMpm.toFixed(0)} m/min` : "—"} • {telemetry.stepsPerMin.toFixed(0)} spm
           </div>
         </div>
 

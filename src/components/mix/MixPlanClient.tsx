@@ -31,13 +31,12 @@ import {
 import { formatCurrency } from "@/lib/currencies";
 import {
   getWhoClassInfo,
-  detectRestrictedChemical,
-  WHO_SAFETY_PROVENANCE,
+  screenChemicalSafety,
   type PpeRequirement,
 } from "@/lib/safety";
 import { getDictionary, getLanguageMeta } from "@/lib/i18n";
 import { getLandUnit, litersToGallons, mlToFlOz } from "@/lib/units";
-import { isSolidMassUnit } from "@/lib/agronomy";
+import { ENGINE_VERSION, isSolidMassUnit } from "@/lib/agronomy";
 import { BottleCapGuide } from "@/components/mix/BottleCapGuide";
 
 function PpeIcon({ name, className }: { name: PpeRequirement["icon"]; className?: string }) {
@@ -82,15 +81,23 @@ export function MixPlanClient() {
 
   const dict = getDictionary(language);
   const langMeta = getLanguageMeta(language);
-  const whoInfo = getWhoClassInfo(scan.whoClass ?? "II");
-
-  const hhpMatch = useMemo(
+  const screening = useMemo(
     () =>
-      detectRestrictedChemical(
-        `${scan.productName} ${scan.activeIngredient ?? ""} ${scan.rawLabelText}`
-      ),
-    [scan.productName, scan.activeIngredient, scan.rawLabelText]
+      screenChemicalSafety({
+        productName: scan.productName,
+        activeIngredient: scan.activeIngredient,
+        rawLabelText: scan.rawLabelText,
+        whoClass: scan.whoClass,
+        countryCode: scan.countryCode,
+      }),
+    [scan.productName, scan.activeIngredient, scan.rawLabelText, scan.whoClass, scan.countryCode]
   );
+
+  const whoInfo = useMemo(
+    () => getWhoClassInfo(scan.whoClass ?? "II"),
+    [scan.whoClass]
+  );
+  const hhpMatch = screening.internationalRestriction.matchedEntry;
 
   const telemetry = useMemo(
     () => computeDerivedTelemetry({ scan, nozzle, pace, field }),
@@ -98,6 +105,7 @@ export function MixPlanClient() {
   );
 
   const mix = telemetry.mixPlan;
+  const blockers = telemetry.mixResult.status === "blocked" ? telemetry.mixResult.blockers : [];
   const activeLandUnit = useMemo(() => {
     try {
       return getLandUnit(field.areaUnitId);
@@ -194,19 +202,19 @@ export function MixPlanClient() {
     if (!mix) return;
     const savedStr = formatCurrency(mix.moneySaved, currencyCode, customCurrencySymbol);
     const text = [
-      `SprayGauge Calibrated Mix Card`,
+      `SprayGauge Calibrated Mix Card (Engine v${ENGINE_VERSION})`,
       `Product: ${scan.productName} (WHO Class ${whoInfo.code})`,
       `Plot: ${field.areaValue} ${activeLandUnit.label} (${telemetry.plotAreaHa.toFixed(2)} ha)`,
-      `App Rate: ${telemetry.applicationRateLha.toFixed(0)} L/ha | Flow: ${telemetry.flowRateLpm.toFixed(2)} L/min`,
+      `App Rate: ${telemetry.applicationRateLha !== null ? `${telemetry.applicationRateLha.toFixed(0)} L/ha` : "Not measured"} | Flow: ${telemetry.flowRateLpm !== null ? `${telemetry.flowRateLpm.toFixed(2)} L/min` : "Not measured"}`,
       ``,
       `${mix.fullTanks} Full Tanks: ${formatDose(mix.chemicalPerFullTankSmallUnit)} per ${formatWater(field.tankLiters)} tank`,
       mix.hasPartialTank
         ? `Final Partial Tank: ${formatWater(mix.partialTankLiters)} water (${Math.round(mix.partialTankPercent)}%) + ${formatDose(partialDoseSmall)}`
         : `Exact full-tank fit (0 L leftover)`,
       ``,
-      `Measured Waste Prevented: ${formatDose(wastePreventedSmall)}${scan.pricePerLiterOrKg > 0 ? ` (~${savedStr} est.)` : ""}`,
-      `PHI: ${scan.preHarvestIntervalDays ?? "—"} days`,
-      hhpMatch ? `HHP ALERT: ${hhpMatch.name} — ${hhpMatch.reason}` : "",
+      `Measured Nozzle Waste Prevented: ${formatDose(wastePreventedSmall)}${scan.pricePerLiterOrKg > 0 ? ` (~${savedStr} est.)` : ""}`,
+      `PHI: ${scan.preHarvestIntervalDays ?? "Not specified"} days`,
+      hhpMatch ? `Restriction notice: Possible match (${hhpMatch.name}) — verify with official local authority.` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -222,11 +230,21 @@ export function MixPlanClient() {
 
   if (!mix) {
     return (
-      <div className="glass-card p-8 text-center space-y-2">
-        <h1 className="text-xl font-bold text-[#111615]">{dict.pages.mixTitle}</h1>
-        <p className="text-sm text-[#111615]/65">
-          {dict.scan.verifyBlockedHint}
+      <div className="glass-card p-6 sm:p-8 space-y-4">
+        <div className="flex items-center gap-2 text-[#991B1B]">
+          <ShieldAlert className="w-6 h-6 shrink-0" aria-hidden="true" />
+          <h1 className="text-xl font-extrabold">Mix calculation blocked</h1>
+        </div>
+        <p className="text-sm text-[#111615]/80">
+          Engine v{ENGINE_VERSION} locked this mix card until these required checks are completed:
         </p>
+        <ul className="list-disc ps-5 space-y-1 text-sm font-semibold text-[#111615]">
+          {blockers.map((code) => (
+            <li key={code} className="telemetry-num">
+              {code.replaceAll("_", " ")}
+            </li>
+          ))}
+        </ul>
       </div>
     );
   }
@@ -246,7 +264,7 @@ export function MixPlanClient() {
           <p dir="ltr" className="text-xs sm:text-sm text-[#111615]/65 hc-muted text-start">
             {scan.productName} · {field.areaValue} {activeLandUnit.shortLabel} (
             {telemetry.plotAreaHa.toFixed(2)} ha) ·{" "}
-            {telemetry.applicationRateLha.toFixed(0)} L/ha
+            {telemetry.applicationRateLha !== null ? `${telemetry.applicationRateLha.toFixed(0)} L/ha` : "Not measured"} · Engine v{ENGINE_VERSION}
           </p>
         </div>
 
@@ -328,8 +346,8 @@ export function MixPlanClient() {
                 {isDry
                   ? "Weight (g)"
                   : `${mix.fullCapsPerTank} full caps${
-                      mix.partialCapFraction >= 0.05
-                        ? ` + ${Math.round(mix.partialCapFraction * 100)}%`
+                      mix.remainderMlPerTank > 0
+                        ? ` + ${mix.remainderMlPerTank.toFixed(1)} mL (${mix.remainderPercentPerTank.toFixed(1)}%)`
                         : ""
                     }`}
               </div>
@@ -412,6 +430,23 @@ export function MixPlanClient() {
           <p className="text-xs font-semibold text-[#111615]/80 leading-relaxed">
             {dict.mix.savingsEstimateNote}
           </p>
+          {mix.hasPartialTank && mix.illustrativeFullLastTankDiff > 0 && (
+            <div className="rounded-xl bg-white/60 border border-[#111615]/10 px-3 py-2 text-[11px] text-[#111615]/80">
+              <strong>Illustrative scenario (not added to savings):</strong> filling the last partial tank to 100% would use an extra{" "}
+              <span dir="ltr" className="telemetry-num font-bold">
+                {formatDose(
+                  isDry
+                    ? scan.rateUnit === "kg/ha"
+                      ? mix.illustrativeFullLastTankDiff * 1000
+                      : mix.illustrativeFullLastTankDiff
+                    : scan.rateUnit === "L/ha"
+                      ? mix.illustrativeFullLastTankDiff * 1000
+                      : mix.illustrativeFullLastTankDiff
+                )}
+              </span>
+              .
+            </div>
+          )}
         </section>
       </div>
 
@@ -511,8 +546,13 @@ export function MixPlanClient() {
               </summary>
               <div className="pb-3 space-y-1 text-[11px] font-medium text-[#111615]/80">
                 <p>
-                  {WHO_SAFETY_PROVENANCE.reference} · Verified {WHO_SAFETY_PROVENANCE.lastVerifiedDate}.{" "}
-                  {WHO_SAFETY_PROVENANCE.disclaimer}
+                  <strong>1. WHO Hazard:</strong> {screening.whoHazard.label} ({screening.whoHazard.source}, {screening.whoHazard.lastUpdated})
+                </p>
+                <p>
+                  <strong>2. International Restriction Screening:</strong> {screening.internationalRestriction.note}
+                </p>
+                <p>
+                  <strong>3. Local Registration ({screening.localRegistration.countryCode}):</strong> {screening.localRegistration.note}
                 </p>
                 <p className="telemetry-num">
                   Application rate (L/ha) = (10,000 × flow_Lpm) / (swath_m × speed_mpm)

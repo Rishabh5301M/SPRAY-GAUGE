@@ -8,10 +8,16 @@ import {
   calcMixPlan,
   calcNozzleWearPercent,
   calcStepsPerMin,
+  calcTrialRepeatability,
   calcWalkingSpeedMpm,
+  DEFAULT_WEAR_THRESHOLDS,
+  type ApplicationMethod,
   type LabelRateUnit,
+  type MixPlanDetails,
   type MixPlanResult,
   type NozzleWearResult,
+  type RateBasis,
+  type TrialRepeatabilityResult,
 } from "@/lib/agronomy";
 import type { LanguageCode } from "@/lib/i18n";
 import type { WhoHazardClass } from "@/lib/safety";
@@ -33,6 +39,7 @@ export interface CalibrationHistoryRecord {
   moneySaved: number;
   currencyCode: string;
   nozzleWearPercent: number;
+  isSimulatedDemo: boolean;
 }
 
 export interface ScanState {
@@ -42,7 +49,9 @@ export interface ScanState {
   cropContext: string;
   labelRatePerHa: number | null;
   rateUnit: LabelRateUnit;
+  rateBasis: RateBasis;
   whoClass: WhoHazardClass | null;
+  countryCode: string;
   pricePerLiterOrKg: number;
   capSizeMl: number;
   preHarvestIntervalDays: number | null;
@@ -63,15 +72,23 @@ export interface NozzleTrial {
 
 export interface NozzleState {
   collectedLiters: number;
-  durationSec: number;
+  /** `null` means Not measured yet — NEVER use a fabricated nominal fallback flow. */
+  durationSec: number | null;
   ratedLpm: number;
-  trials?: NozzleTrial[];
+  manufacturerModel: string;
+  nozzleType: string;
+  referencePressureBar: number | null;
+  pumpingCadenceNote: string;
+  wearWarningPct: number;
+  wearReplacePct: number;
+  trials: NozzleTrial[];
 }
 
 export interface PaceState {
   distanceMeters: number;
   durationSec: number;
   strideMeters: number;
+  applicationMethod: ApplicationMethod;
 }
 
 export interface FieldState {
@@ -90,6 +107,7 @@ export interface CalibrationStoreState {
   highContrast: boolean;
   largeText: boolean;
   demoModeActive: boolean;
+  isSimulatedDemo: boolean;
 
   // 5-page calibration state
   scan: ScanState;
@@ -130,15 +148,17 @@ const DEFAULT_SCAN: ScanState = {
   cropContext: CHEMICAL_PRESETS[0].cropContext,
   labelRatePerHa: CHEMICAL_PRESETS[0].labelRatePerHa,
   rateUnit: CHEMICAL_PRESETS[0].unit,
+  rateBasis: "per_hectare",
   whoClass: CHEMICAL_PRESETS[0].whoClass,
+  countryCode: "GLOBAL",
   pricePerLiterOrKg: CHEMICAL_PRESETS[0].pricePerLiterOrKg,
   capSizeMl: CHEMICAL_PRESETS[0].capSizeMl,
-  preHarvestIntervalDays: 21,
+  preHarvestIntervalDays: null, // Never infer PHI from WHO hazard class
   fieldStatuses: {
     labelRatePerHa: "needs_review",
     activeIngredient: "needs_review",
     whoClass: "needs_review",
-    preHarvestIntervalDays: "needs_review",
+    preHarvestIntervalDays: "unreadable",
   },
   warnings: [],
   labelImageDataUrl: "",
@@ -148,16 +168,23 @@ const DEFAULT_SCAN: ScanState = {
 };
 
 const DEFAULT_NOZZLE: NozzleState = {
-  collectedLiters: 0.82,
-  durationSec: 60,
+  collectedLiters: 1.0,
+  durationSec: null, // Default MUST be null ("Not measured")
   ratedLpm: 0.8,
+  manufacturerModel: "",
+  nozzleType: "Flat Fan",
+  referencePressureBar: 2.0,
+  pumpingCadenceNote: "",
+  wearWarningPct: DEFAULT_WEAR_THRESHOLDS.warningPercent,
+  wearReplacePct: DEFAULT_WEAR_THRESHOLDS.replacePercent,
   trials: [],
 };
 
 const DEFAULT_PACE: PaceState = {
-  distanceMeters: 50,
-  durationSec: 60,
+  distanceMeters: 10,
+  durationSec: 12.5,
   strideMeters: 0.72,
+  applicationMethod: "broadcast",
 };
 
 const DEFAULT_FIELD: FieldState = {
@@ -168,78 +195,86 @@ const DEFAULT_FIELD: FieldState = {
 };
 
 export interface DerivedTelemetry {
-  flowRateLpm: number;
+  flowRateLpm: number | null;
   wear: NozzleWearResult;
-  speedMpm: number;
+  repeatability: TrialRepeatabilityResult;
+  speedMpm: number | null;
   stepsPerMin: number;
-  applicationRateLha: number;
+  applicationRateLha: number | null;
   plotAreaHa: number;
-  mixPlan: MixPlanResult | null;
+  mixResult: MixPlanResult;
+  mixPlan: MixPlanDetails | null;
 }
 
 export function computeDerivedTelemetry(
   state: Pick<CalibrationStoreState, "scan" | "nozzle" | "pace" | "field">
 ): DerivedTelemetry {
-  const safeFlow =
-    state.nozzle.collectedLiters > 0 && state.nozzle.durationSec > 0
+  const trials = state.nozzle.trials ?? [];
+  const repeatability = calcTrialRepeatability(trials.map((t) => t.flowLpm));
+
+  const flowRateLpm =
+    state.nozzle.collectedLiters > 0 &&
+    state.nozzle.durationSec !== null &&
+    state.nozzle.durationSec > 0
       ? calcFlowRateLpm(state.nozzle.collectedLiters, state.nozzle.durationSec)
-      : 0.8;
+      : null;
 
   const wear: NozzleWearResult =
-    state.nozzle.ratedLpm > 0
-      ? calcNozzleWearPercent(safeFlow, state.nozzle.ratedLpm)
-      : { percent: 0, status: "healthy" };
+    flowRateLpm !== null && state.nozzle.ratedLpm > 0
+      ? calcNozzleWearPercent(flowRateLpm, state.nozzle.ratedLpm, {
+          warningPercent: state.nozzle.wearWarningPct ?? DEFAULT_WEAR_THRESHOLDS.warningPercent,
+          replacePercent: state.nozzle.wearReplacePct ?? DEFAULT_WEAR_THRESHOLDS.replacePercent,
+        })
+      : { percent: 0, status: "not_measured" };
 
   const speedMpm =
     state.pace.distanceMeters > 0 && state.pace.durationSec > 0
       ? calcWalkingSpeedMpm(state.pace.distanceMeters, state.pace.durationSec)
-      : 50;
+      : null;
 
   const stepsPerMin =
-    state.pace.strideMeters > 0
+    speedMpm !== null && state.pace.strideMeters > 0
       ? calcStepsPerMin(speedMpm, state.pace.strideMeters)
-      : calcStepsPerMin(speedMpm, 0.72);
+      : 67;
 
   const applicationRateLha =
-    state.field.swathMeters > 0
-      ? calcApplicationRateLha(safeFlow, speedMpm, state.field.swathMeters)
-      : 200;
+    flowRateLpm !== null && speedMpm !== null && state.field.swathMeters > 0
+      ? calcApplicationRateLha(flowRateLpm, speedMpm, state.field.swathMeters)
+      : null;
 
-  let plotAreaHa = 0.5;
+  let plotAreaHa = 0;
   try {
-    plotAreaHa = Math.max(0.0001, toHectares(Math.max(0, state.field.areaValue), state.field.areaUnitId));
+    plotAreaHa = toHectares(Math.max(0, state.field.areaValue), state.field.areaUnitId);
   } catch {
-    plotAreaHa = 0.5;
+    plotAreaHa = 0;
   }
 
-  let mixPlan: MixPlanResult | null = null;
-  if (state.scan.labelRatePerHa !== null && state.scan.labelRatePerHa > 0) {
-    try {
-      mixPlan = calcMixPlan({
-        labelRatePerHa: state.scan.labelRatePerHa,
-        unit: state.scan.rateUnit,
-        plotAreaHa,
-        tankLiters: state.field.tankLiters,
-        applicationRateLha,
-        capSizeMl: state.scan.capSizeMl,
-        pricePerLiterOrKg: state.scan.pricePerLiterOrKg,
-        measuredLpm: state.nozzle.durationSec > 0 ? safeFlow : undefined,
-        ratedLpm: state.nozzle.ratedLpm,
-        uncalibratedBaselineOverdosePct: 0,
-      });
-    } catch {
-      mixPlan = null;
-    }
-  }
+  const mixResult = calcMixPlan({
+    labelVerified: state.scan.labelVerified,
+    labelRateValue: state.scan.labelRatePerHa,
+    unit: state.scan.rateUnit,
+    rateBasis: state.scan.rateBasis ?? "per_hectare",
+    plotAreaHa: plotAreaHa > 0 ? plotAreaHa : null,
+    tankLiters: state.field.tankLiters,
+    applicationRateLha,
+    capSizeMl: state.scan.capSizeMl,
+    pricePerLiterOrKg: state.scan.pricePerLiterOrKg,
+    measuredLpm: flowRateLpm,
+    ratedLpm: state.nozzle.ratedLpm,
+    paceMpm: speedMpm,
+    applicationMethod: state.pace.applicationMethod ?? "broadcast",
+  });
 
   return {
-    flowRateLpm: safeFlow,
+    flowRateLpm,
     wear,
+    repeatability,
     speedMpm,
     stepsPerMin,
     applicationRateLha,
     plotAreaHa,
-    mixPlan,
+    mixResult,
+    mixPlan: mixResult.status === "ready" ? mixResult.plan : null,
   };
 }
 
@@ -253,6 +288,7 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       highContrast: false,
       largeText: false,
       demoModeActive: false,
+      isSimulatedDemo: false,
 
       scan: DEFAULT_SCAN,
       nozzle: DEFAULT_NOZZLE,
@@ -274,6 +310,7 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       updateScan: (patch) =>
         set((state) => ({
           demoModeActive: false,
+          isSimulatedDemo: false,
           scan: { ...state.scan, ...patch },
         })),
 
@@ -282,25 +319,31 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
         if (!preset) return;
         set({
           demoModeActive: false,
+          isSimulatedDemo: false,
           scan: {
             productName: preset.productName,
             activeIngredient: preset.activeIngredient,
-            formulation: preset.productName.match(/\b(SC|WP|EC|SL|WDG|WG|SG|CS)\b/i)?.[1]?.toUpperCase() || "SC",
+            formulation:
+              preset.productName.match(/\b(SC|WP|EC|SL|WDG|WG|SG|CS)\b/i)?.[1]?.toUpperCase() ||
+              "SC",
             cropContext: preset.cropContext,
             labelRatePerHa: preset.labelRatePerHa,
             rateUnit: preset.unit,
+            rateBasis: "per_hectare",
             whoClass: preset.whoClass,
+            countryCode: "GLOBAL",
             pricePerLiterOrKg: preset.pricePerLiterOrKg,
             capSizeMl: preset.capSizeMl,
-            preHarvestIntervalDays: preset.whoClass === "U" ? 3 : preset.whoClass === "III" ? 14 : 21,
+            // NEVER infer PHI from WHO hazard class — only explicit documented value or null
+            preHarvestIntervalDays: preset.phiDays,
             fieldStatuses: {
               labelRatePerHa: "needs_review",
               activeIngredient: "needs_review",
               whoClass: "needs_review",
-              preHarvestIntervalDays: "needs_review",
+              preHarvestIntervalDays: preset.phiDays !== null ? "needs_review" : "unreadable",
             },
             warnings: preset.isRestrictedHhpExample
-              ? ["Matches global Highly Hazardous Pesticide (HHP) watchlist."]
+              ? ["Possible restricted-chemical match — verify with official local authority."]
               : [],
             labelImageDataUrl: "",
             labelVerified: false,
@@ -313,15 +356,17 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       updateNozzle: (patch) =>
         set((state) => ({
           demoModeActive: false,
+          isSimulatedDemo: false,
           nozzle: { ...state.nozzle, ...patch },
         })),
 
       resetNozzleMeasurement: () =>
         set((state) => ({
           demoModeActive: false,
+          isSimulatedDemo: false,
           nozzle: {
             ...state.nozzle,
-            durationSec: 0,
+            durationSec: null,
             trials: [],
           },
         })),
@@ -329,24 +374,28 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       updatePace: (patch) =>
         set((state) => ({
           demoModeActive: false,
+          isSimulatedDemo: false,
           pace: { ...state.pace, ...patch },
         })),
 
       updateField: (patch) =>
         set((state) => ({
           demoModeActive: false,
+          isSimulatedDemo: false,
           field: { ...state.field, ...patch },
         })),
 
       saveCurrentSessionToHistory: (label) => {
         const state = get();
         const derived = computeDerivedTelemetry(state);
-        if (!derived.mixPlan) return;
+        if (!derived.mixPlan || derived.applicationRateLha === null) return;
 
         const record: CalibrationHistoryRecord = {
           id: `sg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           createdAt: new Date().toISOString(),
-          label: label?.trim() || `${state.scan.cropContext} • ${state.field.areaValue} ${state.field.areaUnitId}`,
+          label:
+            label?.trim() ||
+            `${state.scan.cropContext} · ${state.field.areaValue} ${state.field.areaUnitId}`,
           chemicalName: state.scan.productName,
           plotAreaHa: derived.plotAreaHa,
           applicationRateLha: derived.applicationRateLha,
@@ -356,6 +405,7 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
           moneySaved: derived.mixPlan.moneySaved,
           currencyCode: state.currencyCode,
           nozzleWearPercent: derived.wear.percent,
+          isSimulatedDemo: state.isSimulatedDemo,
         };
 
         set((prev) => ({
@@ -371,7 +421,7 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       clearHistory: () => set({ history: [] }),
 
       clearAllLocalData: async () => {
-        await localAppStorage.removeItem("spray-gauge-storage-v1");
+        await localAppStorage.removeItem("spray-gauge-storage-v2");
         set({
           language: "en",
           currencyCode: "USD",
@@ -380,30 +430,29 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
           highContrast: false,
           largeText: false,
           demoModeActive: false,
+          isSimulatedDemo: false,
           scan: { ...DEFAULT_SCAN, labelImageDataUrl: "", labelVerified: false },
-          nozzle: { ...DEFAULT_NOZZLE, trials: [] },
+          nozzle: { ...DEFAULT_NOZZLE, durationSec: null, trials: [] },
           pace: { ...DEFAULT_PACE },
           field: { ...DEFAULT_FIELD },
           history: [],
         });
       },
 
-      /**
-       * 1-click judge demo scenario:
-       * Smallholder farmer with a 28% worn nozzle (1.024 L/min vs 0.80 L/min rated),
-       * 2.2 acres of maize, 16L knapsack tank, showing dramatic chemical waste & cost savings.
-       */
       loadJudgeDemoScenario: () =>
         set({
           demoModeActive: true,
+          isSimulatedDemo: true,
           scan: {
-            productName: "Atraguard 500 SC (Demo)",
+            productName: "Atraguard 500 SC (Simulated Demo)",
             activeIngredient: "Atrazine 500 g/L",
             formulation: "SC",
-            cropContext: "Smallholder Maize Plot",
+            cropContext: "Maize Plot (Simulated)",
             labelRatePerHa: 2.0,
             rateUnit: "L/ha",
+            rateBasis: "per_hectare",
             whoClass: "II",
+            countryCode: "KE",
             pricePerLiterOrKg: 28,
             capSizeMl: 40,
             preHarvestIntervalDays: 21,
@@ -413,21 +462,26 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
               whoClass: "user_confirmed",
               preHarvestIntervalDays: "user_confirmed",
             },
-            warnings: ["28% worn nozzle detected in demo — replace nozzle tip soon."],
+            warnings: ["Simulated demo data — not a real physical bottle or catch test."],
             labelImageDataUrl: "",
             labelVerified: true,
             scanSource: "preset",
             rawLabelText: "Atraguard 500 SC Maize Herbicide 2.0 L/ha WHO Class II",
           },
           nozzle: {
+            ...DEFAULT_NOZZLE,
             collectedLiters: 1.024,
             durationSec: 60,
             ratedLpm: 0.8,
+            trials: [
+              { id: "demo-1", collectedLiters: 1.024, durationSec: 60, flowLpm: 1.024 },
+            ],
           },
           pace: {
             distanceMeters: 48,
             durationSec: 60,
             strideMeters: 0.72,
+            applicationMethod: "broadcast",
           },
           field: {
             areaValue: 2.2,
@@ -440,17 +494,17 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       resetToDefaults: () =>
         set({
           demoModeActive: false,
-          scan: DEFAULT_SCAN,
-          nozzle: DEFAULT_NOZZLE,
-          pace: DEFAULT_PACE,
-          field: DEFAULT_FIELD,
+          isSimulatedDemo: false,
+          scan: { ...DEFAULT_SCAN, labelImageDataUrl: "", labelVerified: false },
+          nozzle: { ...DEFAULT_NOZZLE, durationSec: null, trials: [] },
+          pace: { ...DEFAULT_PACE },
+          field: { ...DEFAULT_FIELD },
         }),
     }),
     {
-      name: "spray-gauge-storage-v1",
+      name: "spray-gauge-storage-v2",
       storage: createJSONStorage(() => localAppStorage),
       partialize: (state) => {
-        // Strip uploaded photo data URL out of persistence so images stay strictly in-memory
         const { labelImageDataUrl: _omitPhoto, ...persistedScan } = state.scan;
         void _omitPhoto;
         return {
@@ -461,6 +515,7 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
           highContrast: state.highContrast,
           largeText: state.largeText,
           demoModeActive: state.demoModeActive,
+          isSimulatedDemo: state.isSimulatedDemo,
           scan: persistedScan,
           nozzle: state.nozzle,
           pace: state.pace,

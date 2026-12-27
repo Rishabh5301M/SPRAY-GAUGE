@@ -71,7 +71,7 @@ export function PaceMetronomeClient() {
   );
 
   const currentSpm = Math.max(40, Math.min(140, Math.round(telemetry.stepsPerMin)));
-  const speedKmh = telemetry.speedMpm * 0.06;
+  const speedKmh = telemetry.speedMpm !== null ? telemetry.speedMpm * 0.06 : 0;
 
   // Create & dispose Web Audio metronome engine cleanly
   useEffect(() => {
@@ -185,14 +185,20 @@ export function PaceMetronomeClient() {
   };
 
   const speedPill =
-    unitSystem === "imperial"
-      ? `${kmhToMph(speedKmh).toFixed(1)} mph · ${metersToFeet(telemetry.speedMpm).toFixed(0)} ft/min`
-      : `${speedKmh.toFixed(1)} km/h · ${telemetry.speedMpm.toFixed(0)} m/min`;
+    telemetry.speedMpm === null
+      ? "Not measured"
+      : unitSystem === "imperial"
+        ? `${kmhToMph(speedKmh).toFixed(1)} mph · ${metersToFeet(telemetry.speedMpm).toFixed(0)} ft/min`
+        : `${speedKmh.toFixed(1)} km/h · ${telemetry.speedMpm.toFixed(0)} m/min`;
 
   const appRateDisplay =
-    unitSystem === "imperial"
-      ? `${lhaToGpa(telemetry.applicationRateLha).toFixed(1)} GPA`
-      : `${telemetry.applicationRateLha.toFixed(0)} L/ha`;
+    pace.applicationMethod !== "broadcast"
+      ? "Blocked (Band/Spot)"
+      : telemetry.applicationRateLha === null
+        ? "Not measured"
+        : unitSystem === "imperial"
+          ? `${lhaToGpa(telemetry.applicationRateLha).toFixed(1)} GPA`
+          : `${telemetry.applicationRateLha.toFixed(0)} L/ha`;
 
   const swathMin = 0.5;
   const swathMax = 1.8;
@@ -226,6 +232,48 @@ export function PaceMetronomeClient() {
           <span className="telemetry-num text-[#0B2E25] font-extrabold">{appRateDisplay}</span>
         </div>
       </div>
+
+      {/* Application Method Selector (Broadcast supported; Band/Spot locked) */}
+      <section className="glass-card p-4 sm:p-5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-bold text-[#111615]">Application method</span>
+          {pace.applicationMethod !== "broadcast" && (
+            <span className="text-xs font-bold text-[#991B1B]">
+              Unsupported method — broadcast L/ha math is locked.
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {(
+            [
+              { id: "broadcast", label: "Broadcast spraying", note: "Supported" },
+              { id: "band", label: "Band spraying", note: "Unsupported (locks mix)" },
+              { id: "spot", label: "Spot spraying", note: "Unsupported (locks mix)" },
+            ] as const
+          ).map((opt) => {
+            const active = pace.applicationMethod === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updatePace({ applicationMethod: opt.id })}
+                className={`min-h-[48px] px-3.5 py-2 rounded-xl border text-start cursor-pointer transition-colors ${
+                  active
+                    ? opt.id === "broadcast"
+                      ? "bg-[#0B2E25] text-white border-[#0B2E25]"
+                      : "bg-[#991B1B] text-white border-[#991B1B]"
+                    : "bg-white text-[#111615] border-[#111615]/14 hover:bg-[#F4F6F1]"
+                }`}
+              >
+                <div className="text-xs font-bold">{opt.label}</div>
+                <div className={`text-[11px] ${active ? "text-[#D5F549]" : "text-[#111615]/70"}`}>
+                  {opt.note}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -498,7 +546,7 @@ export function PaceMetronomeClient() {
                     : `${speedKmh.toFixed(1)} km/h`}
                 </div>
                 <div className="telemetry-num text-[11px] font-semibold text-[#113F32]">
-                  {telemetry.speedMpm.toFixed(0)} m/min
+                  {telemetry.speedMpm !== null ? `${telemetry.speedMpm.toFixed(0)} m/min` : "Not measured"}
                 </div>
               </div>
 
@@ -510,7 +558,7 @@ export function PaceMetronomeClient() {
                   {appRateDisplay}
                 </div>
                 <div className="telemetry-num text-[11px] text-white/75">
-                  Flow {telemetry.flowRateLpm.toFixed(2)} L/min
+                  Flow {telemetry.flowRateLpm !== null ? `${telemetry.flowRateLpm.toFixed(2)} L/min` : "Not measured"}
                 </div>
               </div>
             </div>

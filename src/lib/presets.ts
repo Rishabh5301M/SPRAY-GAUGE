@@ -10,6 +10,8 @@ export interface ChemicalPreset {
   category: "herbicide" | "fungicide" | "insecticide" | "bio";
   labelRatePerHa: number;
   unit: LabelRateUnit;
+  /** Explicit documented PHI days only — NEVER inferred from WHO hazard class. */
+  phiDays: number | null;
   imperialHint: string;
   whoClass: WhoHazardClass;
   pricePerLiterOrKg: number;
@@ -29,6 +31,7 @@ export const CHEMICAL_PRESETS: readonly ChemicalPreset[] = [
     category: "herbicide",
     labelRatePerHa: 1.5,
     unit: "L/ha",
+    phiDays: null,
     imperialHint: "20.5 fl oz/ac",
     whoClass: "III",
     pricePerLiterOrKg: 14.5,
@@ -46,6 +49,7 @@ export const CHEMICAL_PRESETS: readonly ChemicalPreset[] = [
     category: "fungicide",
     labelRatePerHa: 300,
     unit: "g/ha",
+    phiDays: null,
     imperialHint: "4.3 oz/ac",
     whoClass: "II",
     pricePerLiterOrKg: 38,
@@ -63,6 +67,7 @@ export const CHEMICAL_PRESETS: readonly ChemicalPreset[] = [
     category: "bio",
     labelRatePerHa: 2.0,
     unit: "L/ha",
+    phiDays: null,
     imperialHint: "27.4 fl oz/ac",
     whoClass: "U",
     pricePerLiterOrKg: 22,
@@ -80,6 +85,7 @@ export const CHEMICAL_PRESETS: readonly ChemicalPreset[] = [
     category: "insecticide",
     labelRatePerHa: 1.25,
     unit: "L/ha",
+    phiDays: null,
     imperialHint: "17.1 fl oz/ac",
     whoClass: "Ib",
     pricePerLiterOrKg: 18,

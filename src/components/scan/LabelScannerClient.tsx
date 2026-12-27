@@ -38,7 +38,7 @@ import {
 import { CHEMICAL_PRESETS } from "@/lib/presets";
 import { getCurrency } from "@/lib/currencies";
 import { getDictionary } from "@/lib/i18n";
-import type { LabelRateUnit } from "@/lib/agronomy";
+import type { LabelRateUnit, RateBasis } from "@/lib/agronomy";
 import { enhanceLabelImage, runClientOcr } from "@/lib/ocr";
 import {
   evaluateLabelReadiness,
@@ -253,27 +253,31 @@ export function LabelScannerClient() {
 
           setStepStatus("validate", "active");
           const mappedRateUnit: LabelRateUnit =
-            d.unit === "g" ? "g/ha" : "mL/ha";
-          const convertedRate =
-            d.labelRatePerHa !== null
-              ? d.unit === "fl oz"
-                ? Math.round(d.labelRatePerHa * 29.5735)
-                : d.labelRatePerHa
-              : null;
+            d.applicationRateUnit?.toLowerCase() === "g" || d.applicationRateUnit?.toLowerCase() === "g/ha"
+              ? "g/ha"
+              : "mL/ha";
 
           updateScan({
             productName: d.productName ?? "",
-            activeIngredient: d.activeIngredient ?? null,
+            activeIngredient: d.activeIngredientAndConcentration ?? null,
             formulation: d.formulation ?? null,
             cropContext: d.targetCrop ?? "",
-            labelRatePerHa: convertedRate,
+            labelRatePerHa: d.applicationRateValue ?? null,
             rateUnit: mappedRateUnit,
+            rateBasis: d.rateBasis ?? "unknown",
             whoClass: d.whoClass ?? null,
-            preHarvestIntervalDays: d.preHarvestIntervalDays ?? null,
-            fieldStatuses: d.fieldStatuses,
-            warnings: d.warnings ?? [],
+            preHarvestIntervalDays: d.phiDays ?? null,
+            fieldStatuses: {
+              labelRatePerHa:
+                d.applicationRateValue !== null ? "needs_review" : "unreadable",
+              activeIngredient:
+                d.activeIngredientAndConcentration !== null ? "needs_review" : "unreadable",
+              whoClass: d.whoClass !== null ? "needs_review" : "unreadable",
+              preHarvestIntervalDays: d.phiDays !== null ? "needs_review" : "unreadable",
+            },
+            warnings: d.otherRestrictions ?? [],
             scanSource: "gemini",
-            rawLabelText: `${d.productName ?? ""} ${d.activeIngredient ?? ""} ${d.targetCrop ?? ""}`,
+            rawLabelText: `${d.productName ?? ""} ${d.activeIngredientAndConcentration ?? ""} ${d.targetCrop ?? ""}`,
             labelVerified: false,
           });
           await new Promise((r) => setTimeout(r, 200));
@@ -597,6 +601,10 @@ export function LabelScannerClient() {
             </button>
           </div>
 
+          <p className="text-[11px] font-medium text-[#111615]/75 bg-[#F4F6F1] border border-[#111615]/10 rounded-xl px-3 py-2">
+            Privacy note: uploaded photos are sent to the server Vision API only when scanning online. Manual entry and on-device OCR keep images on your device.
+          </p>
+
           {(scanNotice || webcamError) && (
             <div className="rounded-2xl bg-[#113F32]/8 border border-[#113F32]/15 px-3.5 py-2.5 text-xs font-medium text-[#0B2E25] flex items-start gap-2">
               <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#113F32]" aria-hidden="true" />
@@ -872,6 +880,51 @@ export function LabelScannerClient() {
                   scan.activeIngredient === null ? "border-[#DC2626]" : "border-[#111615]/15"
                 }`}
               />
+            </label>
+          </div>
+
+          {/* Rate Basis & Country Selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1 block">
+              <span className="text-xs font-bold text-[#111615]/75">Rate basis</span>
+              <select
+                value={scan.rateBasis}
+                onChange={(e) =>
+                  updateScan({
+                    rateBasis: e.target.value as RateBasis,
+                    labelVerified: false,
+                  })
+                }
+                aria-label="Rate basis"
+                className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 text-xs font-bold text-[#111615] cursor-pointer"
+              >
+                <option value="per_hectare">Per hectare (L/ha, mL/ha, g/ha)</option>
+                <option value="per_acre">Per acre (mL/ac, fl oz/ac, g/ac)</option>
+                <option value="per_100l_water">Per 100 L spray water</option>
+                <option value="per_l_water">Per 1 L spray water</option>
+                <option value="per_tank">Per knapsack tank</option>
+                <option value="seed_treatment">Seed treatment (blocked)</option>
+                <option value="concentration_only">Concentration only (blocked)</option>
+                <option value="unknown">Unknown basis (blocked)</option>
+              </select>
+            </label>
+            <label className="space-y-1 block">
+              <span className="text-xs font-bold text-[#111615]/75">Country (registry note)</span>
+              <select
+                value={scan.countryCode}
+                onChange={(e) => updateScan({ countryCode: e.target.value })}
+                aria-label="Country"
+                className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 text-xs font-bold text-[#111615] cursor-pointer"
+              >
+                <option value="GLOBAL">Not selected</option>
+                <option value="IN">India</option>
+                <option value="KE">Kenya</option>
+                <option value="NG">Nigeria</option>
+                <option value="BR">Brazil</option>
+                <option value="ID">Indonesia</option>
+                <option value="US">United States</option>
+                <option value="EU">European Union</option>
+              </select>
             </label>
           </div>
 

@@ -72,14 +72,14 @@ export function NozzleDiagnosticClient() {
   const trials: NozzleTrial[] = nozzle.trials ?? [];
 
   const [isRunning, setIsRunning] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState<number>(nozzle.durationSec || 60);
+  const [elapsedSec, setElapsedSec] = useState<number>(nozzle.durationSec ?? 0);
   const startTimeRef = useRef<number | null>(null);
   const baseElapsedRef = useRef<number>(0);
 
   // Sync manual/store changes when stopwatch is stopped
   useEffect(() => {
     if (!isRunning) {
-      setElapsedSec(nozzle.durationSec);
+      setElapsedSec(nozzle.durationSec ?? 0);
     }
   }, [nozzle.durationSec, isRunning]);
 
@@ -120,10 +120,12 @@ export function NozzleDiagnosticClient() {
     return `+${Math.round(base * 1000)} mL/ha`;
   }, [extraChemicalPerHa, scan.rateUnit, unitSystem]);
 
-  const flowDisplay = (lpm: number) =>
-    unitSystem === "imperial"
-      ? `${litersToGallons(lpm).toFixed(2)} GPM`
-      : `${lpm.toFixed(2)} L/min`;
+  const flowDisplay = (lpm: number | null) =>
+    lpm === null
+      ? "Not measured"
+      : unitSystem === "imperial"
+        ? `${litersToGallons(lpm).toFixed(2)} GPM`
+        : `${lpm.toFixed(2)} L/min`;
 
   const containerOptions =
     unitSystem === "imperial" ? IMPERIAL_CONTAINERS : METRIC_CONTAINERS;
@@ -135,7 +137,7 @@ export function NozzleDiagnosticClient() {
       setElapsedSec(rounded);
       updateNozzle({ durationSec: rounded });
     } else {
-      if (elapsedSec === nozzle.durationSec && elapsedSec >= 59.9) {
+      if (nozzle.durationSec !== null && elapsedSec === nozzle.durationSec && elapsedSec >= 59.9) {
         setElapsedSec(0);
       }
       setIsRunning(true);
@@ -195,9 +197,16 @@ export function NozzleDiagnosticClient() {
 
   // Barcode deviation meter (28 crisp vertical bars comparing rated vs measured)
   const barCount = 28;
-  const maxBarLpm = Math.max(nozzle.ratedLpm * 1.5, telemetry.flowRateLpm * 1.15, 1.5);
+  const maxBarLpm = Math.max(
+    nozzle.ratedLpm * 1.5,
+    (telemetry.flowRateLpm ?? nozzle.ratedLpm) * 1.15,
+    1.5
+  );
   const ratedIndex = Math.round((nozzle.ratedLpm / maxBarLpm) * (barCount - 1));
-  const measuredIndex = Math.round((telemetry.flowRateLpm / maxBarLpm) * (barCount - 1));
+  const measuredIndex =
+    telemetry.flowRateLpm !== null
+      ? Math.round((telemetry.flowRateLpm / maxBarLpm) * (barCount - 1))
+      : -1;
 
   return (
     <div className="space-y-6">
@@ -238,7 +247,11 @@ export function NozzleDiagnosticClient() {
               />
             )}
             <div className="space-y-1.5 text-xs leading-relaxed">
-              {telemetry.wear.status === "replace" ? (
+              {telemetry.wear.status === "not_measured" ? (
+                <p className="font-semibold">
+                  Not measured yet. Run a timed water catch test or enter seconds manually to calculate real output.
+                </p>
+              ) : telemetry.wear.status === "replace" ? (
                 <>
                   <p className="font-semibold">
                     Flow is{" "}
@@ -289,7 +302,7 @@ export function NozzleDiagnosticClient() {
                 Last Fill Time
               </div>
               <div className="telemetry-num text-2xl font-extrabold text-white">
-                {nozzle.durationSec.toFixed(1)} s
+                {nozzle.durationSec !== null ? `${nozzle.durationSec.toFixed(1)} s` : "Not measured"}
               </div>
             </div>
           </div>
@@ -337,7 +350,7 @@ export function NozzleDiagnosticClient() {
             <div className="rounded-2xl bg-white/10 border border-white/15 p-3 space-y-0.5">
               <div className="text-[10px] font-semibold text-white/70">Last Fill Time</div>
               <div className="telemetry-num text-lg font-extrabold text-white">
-                {nozzle.durationSec.toFixed(1)} s
+                {nozzle.durationSec !== null ? `${nozzle.durationSec.toFixed(1)} s` : "—"}
               </div>
             </div>
             <div className="rounded-2xl bg-white/10 border border-white/15 p-3 space-y-0.5">
@@ -468,13 +481,18 @@ export function NozzleDiagnosticClient() {
                 type="number"
                 step="0.1"
                 min="1"
-                value={nozzle.durationSec}
+                placeholder="Not measured"
+                value={nozzle.durationSec ?? ""}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
                   if (Number.isFinite(v) && v > 0) {
                     setIsRunning(false);
                     updateNozzle({ durationSec: v });
                     setElapsedSec(v);
+                  } else if (e.target.value === "") {
+                    setIsRunning(false);
+                    updateNozzle({ durationSec: null });
+                    setElapsedSec(0);
                   }
                 }}
                 className="w-full min-h-[48px] px-3.5 rounded-2xl bg-white/90 border border-[#111615]/15 telemetry-num text-sm font-bold text-[#111615]"
@@ -677,14 +695,104 @@ export function NozzleDiagnosticClient() {
             )}
 
             {trials.length >= 2 && (
-              <div className="rounded-2xl bg-[#B9F3CC]/45 border border-[#16A34A]/30 px-4 py-2.5 flex items-center justify-between text-xs font-bold text-[#0B2E25]">
-                <span>Averaged Flow ({trials.length} trials)</span>
-                <span className="telemetry-num text-sm">
-                  {flowDisplay(telemetry.flowRateLpm)}
-                </span>
+              <div
+                className={`rounded-2xl border px-4 py-2.5 text-xs font-bold space-y-1 ${
+                  telemetry.repeatability.inconsistent
+                    ? "bg-[#FEF2F2] border-[#DC2626] text-[#991B1B]"
+                    : "bg-[#B9F3CC]/45 border-[#16A34A]/30 text-[#0B2E25]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span>Averaged Flow ({trials.length} trials)</span>
+                  <span className="telemetry-num text-sm">
+                    {flowDisplay(telemetry.flowRateLpm)}
+                  </span>
+                </div>
+                <div className="telemetry-num text-[11px] font-semibold">
+                  Range: {telemetry.repeatability.min.toFixed(2)}–{telemetry.repeatability.max.toFixed(2)} L/min · Spread:{" "}
+                  {telemetry.repeatability.spreadPercent.toFixed(1)}%
+                  {telemetry.repeatability.inconsistent &&
+                    " — Inconsistent trials — re-test with steady pumping"}
+                </div>
               </div>
             )}
           </div>
+
+          {/* Optional Nozzle Metadata & Provisional Thresholds */}
+          <details className="rounded-2xl bg-[#F4F6F1] border border-[#111615]/10 px-4 text-xs text-[#111615]">
+            <summary className="min-h-[48px] flex items-center font-bold cursor-pointer select-none">
+              Nozzle metadata &amp; wear thresholds (provisional guide)
+            </summary>
+            <div className="pb-4 space-y-3">
+              <p className="text-[11px] text-[#111615]/75">
+                Default 10% warning / 15% replace thresholds are a provisional guide, not a universal ISO 10625 rule.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="space-y-1 block">
+                  <span className="font-bold">Manufacturer / Model</span>
+                  <input
+                    type="text"
+                    value={nozzle.manufacturerModel}
+                    onChange={(e) => updateNozzle({ manufacturerModel: e.target.value })}
+                    placeholder="e.g. TeeJet XR11002"
+                    className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 text-xs"
+                  />
+                </label>
+                <label className="space-y-1 block">
+                  <span className="font-bold">Reference pressure (bar)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.5"
+                    value={nozzle.referencePressureBar ?? ""}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      updateNozzle({ referencePressureBar: Number.isFinite(val) ? val : null });
+                    }}
+                    className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 telemetry-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1 block">
+                  <span className="font-bold">Warning threshold (%)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={nozzle.wearWarningPct}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val) && val > 0) updateNozzle({ wearWarningPct: val });
+                    }}
+                    className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 telemetry-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1 block">
+                  <span className="font-bold">Replace threshold (%)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="60"
+                    value={nozzle.wearReplacePct}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val) && val > 0) updateNozzle({ wearReplacePct: val });
+                    }}
+                    className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 telemetry-num text-xs"
+                  />
+                </label>
+              </div>
+              <label className="space-y-1 block">
+                <span className="font-bold">Pumping cadence note</span>
+                <input
+                  type="text"
+                  value={nozzle.pumpingCadenceNote}
+                  onChange={(e) => updateNozzle({ pumpingCadenceNote: e.target.value })}
+                  placeholder="e.g. 1 full stroke every 2 seconds"
+                  className="w-full min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 text-xs"
+                />
+              </label>
+            </div>
+          </details>
 
           {/* Expandable FAO Formula Reference */}
           <details className="rounded-2xl bg-[#F4F6F1] border border-[#111615]/10 px-4 py-2 text-xs text-[#111615]">
