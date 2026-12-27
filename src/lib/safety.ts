@@ -1,5 +1,15 @@
 export type WhoHazardClass = "Ia" | "Ib" | "II" | "III" | "U";
 
+export const WHO_SAFETY_PROVENANCE = {
+  reference:
+    "WHO Recommended Classification of Pesticides by Hazard (2019 edition) & FAO/WHO Rotterdam/Stockholm Convention HHP summaries",
+  applicabilityNote:
+    "Hazard bands and PPE guidance are general educational references compiled from international standards. Regulatory status varies by country.",
+  lastVerifiedDate: "2026-12-27",
+  disclaimer:
+    "This tool does NOT replace national pesticide law, local extension guidance, or the physical product label.",
+} as const;
+
 export interface PpeRequirement {
   id: string;
   label: string;

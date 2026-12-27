@@ -44,7 +44,7 @@ export function StepPlaceholderShell({
   const applyPreset = useCalibrationStore((s) => s.applyPreset);
 
   const dict = getDictionary(language);
-  const who = getWhoClassInfo(scan.whoClass);
+  const who = getWhoClassInfo(scan.whoClass ?? "II");
   const hhpWarning = useMemo(
     () =>
       detectRestrictedChemical(

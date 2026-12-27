@@ -67,6 +67,7 @@ export function NozzleDiagnosticClient() {
   const pace = useCalibrationStore((s) => s.pace);
   const field = useCalibrationStore((s) => s.field);
   const updateNozzle = useCalibrationStore((s) => s.updateNozzle);
+  const resetNozzleMeasurement = useCalibrationStore((s) => s.resetNozzleMeasurement);
 
   const trials: NozzleTrial[] = nozzle.trials ?? [];
 
@@ -103,7 +104,7 @@ export function NozzleDiagnosticClient() {
 
   // Extra chemical dumped per hectare if uncalibrated (based on wear % above rated)
   const extraChemicalPerHa = useMemo(() => {
-    if (telemetry.wear.percent <= 0) return 0;
+    if (telemetry.wear.percent <= 0 || scan.labelRatePerHa === null) return 0;
     return scan.labelRatePerHa * (telemetry.wear.percent / 100);
   }, [scan.labelRatePerHa, telemetry.wear.percent]);
 
@@ -144,6 +145,7 @@ export function NozzleDiagnosticClient() {
   const handleReset = () => {
     setIsRunning(false);
     setElapsedSec(0);
+    resetNozzleMeasurement();
   };
 
   const handleSimulateWornTest = () => {
@@ -185,7 +187,7 @@ export function NozzleDiagnosticClient() {
         nextTrials.reduce((acc, t) => acc + t.durationSec, 0) / nextTrials.length;
       updateNozzle({ trials: nextTrials, durationSec: Number(avgSec.toFixed(1)) });
     } else {
-      updateNozzle({ trials: [] });
+      resetNozzleMeasurement();
     }
   };
 
@@ -239,31 +241,31 @@ export function NozzleDiagnosticClient() {
               {telemetry.wear.status === "replace" ? (
                 <>
                   <p className="font-semibold">
-                    Nozzle worn{" "}
+                    Flow is{" "}
                     <span className="telemetry-num text-[#FCA5A5]">
                       +{telemetry.wear.percent.toFixed(1)}%
                     </span>{" "}
-                    — You are over-applying chemical. Recalibrated automatically; replace brass/polymer tip soon.
+                    above the rated tip. This mix plan uses your measured flow; replace the nozzle tip when you can.
                   </p>
                   <button
                     type="button"
                     onClick={() => updateNozzle({ collectedLiters: nozzle.ratedLpm, durationSec: 60 })}
                     className="px-2.5 py-1 rounded-full bg-[#D5F549] text-[#111615] font-bold text-[11px] cursor-pointer hover:brightness-95"
                   >
-                    Compare with New Tip
+                    Reset to rated flow
                   </button>
                 </>
               ) : telemetry.wear.status === "warning" ? (
                 <p className="font-semibold">
-                  Nozzle wear at{" "}
+                  Flow is{" "}
                   <span className="telemetry-num text-[#FDE68A]">
                     +{telemetry.wear.percent.toFixed(1)}%
                   </span>{" "}
-                  — Approaching the +15% replacement threshold. Dose auto-adjusted for this spray.
+                  above rated output. Check the tip again soon — mix plan uses your measured flow.
                 </p>
               ) : (
                 <p className="font-semibold">
-                  Nozzle output is healthy (within ±10% of ISO rated baseline). Keep tip clean with a soft brush — never wire.
+                  Flow is within 10% of the rated tip. Clean with a soft brush and water, never wire.
                 </p>
               )}
             </div>
@@ -631,7 +633,7 @@ export function NozzleDiagnosticClient() {
                 type="button"
                 onClick={handleSaveTrial}
                 disabled={trials.length >= 3 || isRunning}
-                className="min-h-[44px] px-4 rounded-full bg-[#0B2E25] text-[#D5F549] font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="min-h-[48px] px-4 rounded-full bg-[#0B2E25] text-[#D5F549] font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Save Trial</span>
@@ -639,9 +641,9 @@ export function NozzleDiagnosticClient() {
             </div>
 
             {trials.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#111615]/20 bg-white/40 p-5 text-center text-xs font-medium text-[#111615]/60 hc-muted">
-                No trials saved yet. Run the stopwatch or adjust fill time, then tap{" "}
-                <strong className="text-[#111615]">Save Trial</strong> for multi-run averaging.
+              <div className="rounded-2xl border border-dashed border-[#111615]/20 bg-white/40 p-5 text-center text-xs font-medium text-[#111615]/70 hc-muted">
+                No runs saved yet. Time a fill with clean water, then tap{" "}
+                <strong className="text-[#111615]">Save trial</strong> (up to 3 runs).
               </div>
             ) : (
               <ul className="space-y-2">
@@ -665,7 +667,7 @@ export function NozzleDiagnosticClient() {
                       type="button"
                       onClick={() => handleDeleteTrial(trial.id)}
                       aria-label={`Delete trial ${index + 1}`}
-                      className="min-w-[40px] min-h-[40px] rounded-full text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
+                      className="min-w-[48px] min-h-[48px] rounded-full text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -684,13 +686,25 @@ export function NozzleDiagnosticClient() {
             )}
           </div>
 
+          {/* Expandable FAO Formula Reference */}
+          <details className="rounded-2xl bg-[#F4F6F1] border border-[#111615]/10 px-4 py-2 text-xs text-[#111615]">
+            <summary className="min-h-[48px] flex items-center font-bold cursor-pointer select-none">
+              FAO formula reference
+            </summary>
+            <div className="pb-3 space-y-1 text-[#111615]/80 telemetry-num">
+              <p>Flow (L/min) = (volume_L / seconds) × 60</p>
+              <p>Wear (%) = ((measured − rated) / rated) × 100</p>
+              <p>Replace tip when wear exceeds +15%.</p>
+            </div>
+          </details>
+
           {/* Bottom Obsidian CTA Pill */}
           <button
             type="button"
             onClick={() => router.push("/pace")}
             className="w-full min-h-[58px] ps-6 pe-2.5 rounded-full bg-[#111615] text-white font-bold text-sm sm:text-base flex items-center justify-between gap-3 shadow-[0_14px_34px_rgba(17,22,21,0.28)] hover:bg-[#0B2E25] active:scale-[0.99] transition-all cursor-pointer"
           >
-            <span>Lock Nozzle Flow &amp; Set Walking Pace</span>
+            <span>Continue to walking pace</span>
             <span className="w-11 h-11 rounded-full bg-[#D5F549] text-[#111615] flex items-center justify-center shrink-0">
               <ArrowRight className="w-5 h-5" aria-hidden="true" />
             </span>

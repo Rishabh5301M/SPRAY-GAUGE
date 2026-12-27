@@ -21,6 +21,22 @@ export interface NozzleWearResult {
 
 export type LabelRateUnit = "L/ha" | "mL/ha" | "kg/ha" | "g/ha";
 
+/**
+ * Returns true when a unit represents solid dry mass (powders/granules),
+ * where liquid bottle-cap (mL) measurements are physically inaccurate.
+ */
+export function isSolidMassUnit(unit: string): boolean {
+  const normalized = unit.trim().toLowerCase();
+  return (
+    normalized === "g" ||
+    normalized === "g/ha" ||
+    normalized === "kg" ||
+    normalized === "kg/ha" ||
+    normalized === "oz" ||
+    normalized === "oz/ac"
+  );
+}
+
 export interface MixPlanInput {
   labelRatePerHa: number;
   unit: LabelRateUnit;
@@ -196,7 +212,7 @@ export function calcMixPlan(input: MixPlanInput): MixPlanResult {
     pricePerLiterOrKg,
     measuredLpm,
     ratedLpm,
-    uncalibratedBaselineOverdosePct = 20,
+    uncalibratedBaselineOverdosePct = 0,
   } = parsed;
 
   // Total spray volume required for the exact plot area
@@ -235,8 +251,8 @@ export function calcMixPlan(input: MixPlanInput): MixPlanResult {
   const rawFraction = totalCapsPerFullTank - fullCapsPerTank;
   const partialCapFraction = rawFraction < 1e-6 ? 0 : Math.min(rawFraction, 0.999999);
 
-  // Waste prevented calculation:
-  // If measuredLpm > ratedLpm, use the actual worn-nozzle excess flow %, otherwise compare against baseline uncalibrated overdose %.
+  // Waste prevented calculation strictly from measured physics:
+  // Only count nozzle excess flow % (measuredLpm > ratedLpm) unless caller explicitly provides a baseline.
   let nozzleOverPct = 0;
   if (measuredLpm && ratedLpm && measuredLpm > ratedLpm) {
     nozzleOverPct = ((measuredLpm - ratedLpm) / ratedLpm) * 100;
@@ -246,17 +262,20 @@ export function calcMixPlan(input: MixPlanInput): MixPlanResult {
     uncalibratedBaselineOverdosePct
   );
 
-  // Also include the leftover chemical that would have been wasted if the farmer filled the partial tank to 100%
-  const roundedUpPartialWaste = hasPartialTank
-    ? chemicalPerFullTank - chemicalForPartialTank
-    : 0;
+  // Only include partial-tank rounding waste when there is actual measured nozzle over-discharge
+  // OR an explicit baseline comparison requested by caller.
+  const roundedUpPartialWaste =
+    hasPartialTank && overApplicationPercentPrevented > 0
+      ? chemicalPerFullTank - chemicalForPartialTank
+      : 0;
 
   const overApplicationWaste =
     totalChemicalNeeded * (overApplicationPercentPrevented / 100);
   const wastePreventedAmount = overApplicationWaste + roundedUpPartialWaste;
 
   const wastePreventedBaseUnit = rateAmountToBaseUnit(wastePreventedAmount, unit);
-  const moneySaved = wastePreventedBaseUnit * pricePerLiterOrKg;
+  const moneySaved =
+    pricePerLiterOrKg > 0 ? wastePreventedBaseUnit * pricePerLiterOrKg : 0;
 
   return {
     totalSprayLiters,

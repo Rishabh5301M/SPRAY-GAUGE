@@ -15,6 +15,7 @@ import {
 } from "@/lib/agronomy";
 import type { LanguageCode } from "@/lib/i18n";
 import type { WhoHazardClass } from "@/lib/safety";
+import type { LabelFieldStatuses } from "@/lib/label-validation";
 import { toHectares, type UnitSystem } from "@/lib/units";
 import { CHEMICAL_PRESETS } from "@/lib/presets";
 import { localAppStorage } from "@/lib/storage";
@@ -36,19 +37,19 @@ export interface CalibrationHistoryRecord {
 
 export interface ScanState {
   productName: string;
-  activeIngredient: string;
-  formulation?: string;
+  activeIngredient: string | null;
+  formulation?: string | null;
   cropContext: string;
-  labelRatePerHa: number;
+  labelRatePerHa: number | null;
   rateUnit: LabelRateUnit;
-  whoClass: WhoHazardClass;
+  whoClass: WhoHazardClass | null;
   pricePerLiterOrKg: number;
   capSizeMl: number;
-  preHarvestIntervalDays?: number;
-  confidence?: number;
+  preHarvestIntervalDays: number | null;
+  fieldStatuses: LabelFieldStatuses;
   warnings?: string[];
   labelImageDataUrl?: string;
-  labelVerified?: boolean;
+  labelVerified: boolean;
   scanSource?: "gemini" | "tesseract" | "preset" | "manual";
   rawLabelText: string;
 }
@@ -87,6 +88,7 @@ export interface CalibrationStoreState {
   customCurrencySymbol: string;
   unitSystem: UnitSystem;
   highContrast: boolean;
+  largeText: boolean;
   demoModeActive: boolean;
 
   // 5-page calibration state
@@ -104,16 +106,19 @@ export interface CalibrationStoreState {
   setUnitSystem: (unitSystem: UnitSystem) => void;
   toggleHighContrast: () => void;
   setHighContrast: (enabled: boolean) => void;
+  toggleLargeText: () => void;
 
   updateScan: (patch: Partial<ScanState>) => void;
   applyPreset: (presetId: string) => void;
   updateNozzle: (patch: Partial<NozzleState>) => void;
+  resetNozzleMeasurement: () => void;
   updatePace: (patch: Partial<PaceState>) => void;
   updateField: (patch: Partial<FieldState>) => void;
 
   saveCurrentSessionToHistory: (label?: string) => void;
   deleteHistoryRecord: (id: string) => void;
   clearHistory: () => void;
+  clearAllLocalData: () => Promise<void>;
   loadJudgeDemoScenario: () => void;
   resetToDefaults: () => void;
 }
@@ -129,7 +134,12 @@ const DEFAULT_SCAN: ScanState = {
   pricePerLiterOrKg: CHEMICAL_PRESETS[0].pricePerLiterOrKg,
   capSizeMl: CHEMICAL_PRESETS[0].capSizeMl,
   preHarvestIntervalDays: 21,
-  confidence: 96,
+  fieldStatuses: {
+    labelRatePerHa: "needs_review",
+    activeIngredient: "needs_review",
+    whoClass: "needs_review",
+    preHarvestIntervalDays: "needs_review",
+  },
   warnings: [],
   labelImageDataUrl: "",
   labelVerified: false,
@@ -203,20 +213,23 @@ export function computeDerivedTelemetry(
   }
 
   let mixPlan: MixPlanResult | null = null;
-  try {
-    mixPlan = calcMixPlan({
-      labelRatePerHa: state.scan.labelRatePerHa,
-      unit: state.scan.rateUnit,
-      plotAreaHa,
-      tankLiters: state.field.tankLiters,
-      applicationRateLha,
-      capSizeMl: state.scan.capSizeMl,
-      pricePerLiterOrKg: state.scan.pricePerLiterOrKg,
-      measuredLpm: safeFlow,
-      ratedLpm: state.nozzle.ratedLpm,
-    });
-  } catch {
-    mixPlan = null;
+  if (state.scan.labelRatePerHa !== null && state.scan.labelRatePerHa > 0) {
+    try {
+      mixPlan = calcMixPlan({
+        labelRatePerHa: state.scan.labelRatePerHa,
+        unit: state.scan.rateUnit,
+        plotAreaHa,
+        tankLiters: state.field.tankLiters,
+        applicationRateLha,
+        capSizeMl: state.scan.capSizeMl,
+        pricePerLiterOrKg: state.scan.pricePerLiterOrKg,
+        measuredLpm: state.nozzle.durationSec > 0 ? safeFlow : undefined,
+        ratedLpm: state.nozzle.ratedLpm,
+        uncalibratedBaselineOverdosePct: 0,
+      });
+    } catch {
+      mixPlan = null;
+    }
   }
 
   return {
@@ -238,6 +251,7 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       customCurrencySymbol: "",
       unitSystem: "metric",
       highContrast: false,
+      largeText: false,
       demoModeActive: false,
 
       scan: DEFAULT_SCAN,
@@ -254,6 +268,8 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
       toggleHighContrast: () =>
         set((state) => ({ highContrast: !state.highContrast })),
       setHighContrast: (highContrast) => set({ highContrast }),
+      toggleLargeText: () =>
+        set((state) => ({ largeText: !state.largeText })),
 
       updateScan: (patch) =>
         set((state) => ({
@@ -277,7 +293,12 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
             pricePerLiterOrKg: preset.pricePerLiterOrKg,
             capSizeMl: preset.capSizeMl,
             preHarvestIntervalDays: preset.whoClass === "U" ? 3 : preset.whoClass === "III" ? 14 : 21,
-            confidence: 98,
+            fieldStatuses: {
+              labelRatePerHa: "needs_review",
+              activeIngredient: "needs_review",
+              whoClass: "needs_review",
+              preHarvestIntervalDays: "needs_review",
+            },
             warnings: preset.isRestrictedHhpExample
               ? ["Matches global Highly Hazardous Pesticide (HHP) watchlist."]
               : [],
@@ -293,6 +314,16 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
         set((state) => ({
           demoModeActive: false,
           nozzle: { ...state.nozzle, ...patch },
+        })),
+
+      resetNozzleMeasurement: () =>
+        set((state) => ({
+          demoModeActive: false,
+          nozzle: {
+            ...state.nozzle,
+            durationSec: 0,
+            trials: [],
+          },
         })),
 
       updatePace: (patch) =>
@@ -339,6 +370,24 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
+      clearAllLocalData: async () => {
+        await localAppStorage.removeItem("spray-gauge-storage-v1");
+        set({
+          language: "en",
+          currencyCode: "USD",
+          customCurrencySymbol: "",
+          unitSystem: "metric",
+          highContrast: false,
+          largeText: false,
+          demoModeActive: false,
+          scan: { ...DEFAULT_SCAN, labelImageDataUrl: "", labelVerified: false },
+          nozzle: { ...DEFAULT_NOZZLE, trials: [] },
+          pace: { ...DEFAULT_PACE },
+          field: { ...DEFAULT_FIELD },
+          history: [],
+        });
+      },
+
       /**
        * 1-click judge demo scenario:
        * Smallholder farmer with a 28% worn nozzle (1.024 L/min vs 0.80 L/min rated),
@@ -358,7 +407,12 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
             pricePerLiterOrKg: 28,
             capSizeMl: 40,
             preHarvestIntervalDays: 21,
-            confidence: 94,
+            fieldStatuses: {
+              labelRatePerHa: "user_confirmed",
+              activeIngredient: "user_confirmed",
+              whoClass: "user_confirmed",
+              preHarvestIntervalDays: "user_confirmed",
+            },
             warnings: ["28% worn nozzle detected in demo — replace nozzle tip soon."],
             labelImageDataUrl: "",
             labelVerified: true,
@@ -395,19 +449,25 @@ export const useCalibrationStore = create<CalibrationStoreState>()(
     {
       name: "spray-gauge-storage-v1",
       storage: createJSONStorage(() => localAppStorage),
-      partialize: (state) => ({
-        language: state.language,
-        currencyCode: state.currencyCode,
-        customCurrencySymbol: state.customCurrencySymbol,
-        unitSystem: state.unitSystem,
-        highContrast: state.highContrast,
-        demoModeActive: state.demoModeActive,
-        scan: state.scan,
-        nozzle: state.nozzle,
-        pace: state.pace,
-        field: state.field,
-        history: state.history,
-      }),
+      partialize: (state) => {
+        // Strip uploaded photo data URL out of persistence so images stay strictly in-memory
+        const { labelImageDataUrl: _omitPhoto, ...persistedScan } = state.scan;
+        void _omitPhoto;
+        return {
+          language: state.language,
+          currencyCode: state.currencyCode,
+          customCurrencySymbol: state.customCurrencySymbol,
+          unitSystem: state.unitSystem,
+          highContrast: state.highContrast,
+          largeText: state.largeText,
+          demoModeActive: state.demoModeActive,
+          scan: persistedScan,
+          nozzle: state.nozzle,
+          pace: state.pace,
+          field: state.field,
+          history: state.history,
+        };
+      },
     }
   )
 );

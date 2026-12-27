@@ -18,7 +18,6 @@ import {
   Shirt,
   Droplets,
   CalendarClock,
-  ShieldCheck,
   ShieldAlert,
   CheckCircle2,
   Beaker,
@@ -30,9 +29,15 @@ import {
   useCalibrationStore,
 } from "@/store/useCalibrationStore";
 import { formatCurrency } from "@/lib/currencies";
-import { getWhoClassInfo, detectRestrictedChemical, type PpeRequirement } from "@/lib/safety";
+import {
+  getWhoClassInfo,
+  detectRestrictedChemical,
+  WHO_SAFETY_PROVENANCE,
+  type PpeRequirement,
+} from "@/lib/safety";
 import { getDictionary, getLanguageMeta } from "@/lib/i18n";
 import { getLandUnit, litersToGallons, mlToFlOz } from "@/lib/units";
+import { isSolidMassUnit } from "@/lib/agronomy";
 import { BottleCapGuide } from "@/components/mix/BottleCapGuide";
 
 function PpeIcon({ name, className }: { name: PpeRequirement["icon"]; className?: string }) {
@@ -77,12 +82,12 @@ export function MixPlanClient() {
 
   const dict = getDictionary(language);
   const langMeta = getLanguageMeta(language);
-  const whoInfo = getWhoClassInfo(scan.whoClass);
+  const whoInfo = getWhoClassInfo(scan.whoClass ?? "II");
 
   const hhpMatch = useMemo(
     () =>
       detectRestrictedChemical(
-        `${scan.productName} ${scan.activeIngredient} ${scan.rawLabelText}`
+        `${scan.productName} ${scan.activeIngredient ?? ""} ${scan.rawLabelText}`
       ),
     [scan.productName, scan.activeIngredient, scan.rawLabelText]
   );
@@ -101,7 +106,7 @@ export function MixPlanClient() {
     }
   }, [field.areaUnitId]);
 
-  const isDry = scan.rateUnit === "kg/ha" || scan.rateUnit === "g/ha";
+  const isDry = isSolidMassUnit(scan.rateUnit);
   const smallUnitLabel = isDry ? "g" : unitSystem === "imperial" ? "fl oz" : "mL";
 
   const formatDose = (amountInSmallMetric: number) => {
@@ -125,17 +130,6 @@ export function MixPlanClient() {
       : (scan.rateUnit === "L/ha" ? mix.wastePreventedAmount * 1000 : mix.wastePreventedAmount)
     : 0;
 
-  // Precision Shield Score (0–100 based on wear check + label verified + partial tank precision)
-  const precisionScore = useMemo(() => {
-    let score = 78;
-    if (scan.labelVerified) score += 8;
-    if (mix?.hasPartialTank) score += 6;
-    if (telemetry.wear.status === "healthy") score += 8;
-    else if (telemetry.wear.status === "warning") score += 4;
-    else score += 6; // recalibrated worn nozzle saves huge waste
-    return Math.min(99, score);
-  }, [scan.labelVerified, mix?.hasPartialTank, telemetry.wear.status]);
-
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -145,7 +139,7 @@ export function MixPlanClient() {
 
   const handleSpeakMix = () => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      showToast("Voice readout is not supported in this browser.");
+      showToast(dict.voice.noVoicesNotice);
       return;
     }
 
@@ -164,36 +158,35 @@ export function MixPlanClient() {
       .replace("{dose}", doseText)
       .replace("{partialPct}", String(partialPct));
 
-    const capLine = `${mix.fullCapsPerTank} full ${Math.round(scan.capSizeMl)} mL caps per tank.`;
-    const phiLine = `Wait ${scan.preHarvestIntervalDays ?? 14} days after spraying before harvest.`;
+    const phiLine = `${dict.mix.phiTitle}: ${scan.preHarvestIntervalDays ?? 0} days.`;
     const safetyLine = hhpMatch
-      ? `Warning: ${hhpMatch.name} is restricted globally.`
-      : `WHO Class ${whoInfo.code}. Wear protective gloves, mask, and boots.`;
+      ? `${dict.safety.restrictedBannerTitle}: ${hhpMatch.name}.`
+      : `WHO Class ${whoInfo.code}. ${dict.safety.provenanceNote}`;
 
     const utterance = new SpeechSynthesisUtterance(
-      `${scan.productName}. ${baseSentence} ${capLine} ${safetyLine} ${phiLine}`
+      `${scan.productName}. ${baseSentence} ${safetyLine} ${phiLine}`
     );
     utterance.lang = langMeta.speechLang;
     utterance.rate = 0.95;
     utterance.onend = () => setIsSpeaking(false);
     utterance.onerror = () => {
       setIsSpeaking(false);
-      showToast("Could not play TTS voice — check device volume or voices.");
+      showToast(dict.voice.noVoicesNotice);
     };
 
     try {
       const voices = window.speechSynthesis.getVoices?.() ?? [];
       window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utterance);
       if (voices.length === 0) {
-        showToast("No TTS voices detected in this browser — share or print your mix card below.");
+        showToast(dict.voice.noVoicesNotice);
         setIsSpeaking(false);
         return;
       }
+      window.speechSynthesis.speak(utterance);
       setIsSpeaking(true);
     } catch {
       setIsSpeaking(false);
-      showToast("Voice readout unavailable on this device.");
+      showToast(dict.voice.noVoicesNotice);
     }
   };
 
@@ -201,20 +194,19 @@ export function MixPlanClient() {
     if (!mix) return;
     const savedStr = formatCurrency(mix.moneySaved, currencyCode, customCurrencySymbol);
     const text = [
-      `🌿 *SprayGauge Calibrated Mix Card*`,
+      `SprayGauge Calibrated Mix Card`,
       `Product: ${scan.productName} (WHO Class ${whoInfo.code})`,
       `Plot: ${field.areaValue} ${activeLandUnit.label} (${telemetry.plotAreaHa.toFixed(2)} ha)`,
       `App Rate: ${telemetry.applicationRateLha.toFixed(0)} L/ha | Flow: ${telemetry.flowRateLpm.toFixed(2)} L/min`,
       ``,
-      `✅ *${mix.fullTanks} Full Tank${mix.fullTanks === 1 ? "" : "s"}*: ${formatDose(mix.chemicalPerFullTankSmallUnit)} per ${formatWater(field.tankLiters)} tank`,
-      `📏 Caps per Full Tank: ${mix.fullCapsPerTank} full ${Math.round(scan.capSizeMl)}mL caps${mix.partialCapFraction >= 0.05 ? ` + ${Math.round(mix.partialCapFraction * 100)}% cap` : ""}`,
+      `${mix.fullTanks} Full Tanks: ${formatDose(mix.chemicalPerFullTankSmallUnit)} per ${formatWater(field.tankLiters)} tank`,
       mix.hasPartialTank
-        ? `🪣 *Final Partial Tank*: ${formatWater(mix.partialTankLiters)} water (${Math.round(mix.partialTankPercent)}%) + ${formatDose(partialDoseSmall)}`
-        : `🪣 Exact full-tank fit (0 L leftover!)`,
+        ? `Final Partial Tank: ${formatWater(mix.partialTankLiters)} water (${Math.round(mix.partialTankPercent)}%) + ${formatDose(partialDoseSmall)}`
+        : `Exact full-tank fit (0 L leftover)`,
       ``,
-      `💰 Waste Prevented: ${formatDose(wastePreventedSmall)} (${savedStr} saved)`,
-      `🛡️ Pre-Harvest Wait (PHI): ${scan.preHarvestIntervalDays ?? 14} days`,
-      hhpMatch ? `⚠️ HHP ALERT: ${hhpMatch.name} — ${hhpMatch.reason}` : "",
+      `Measured Waste Prevented: ${formatDose(wastePreventedSmall)}${scan.pricePerLiterOrKg > 0 ? ` (~${savedStr} est.)` : ""}`,
+      `PHI: ${scan.preHarvestIntervalDays ?? "—"} days`,
+      hhpMatch ? `HHP ALERT: ${hhpMatch.name} — ${hhpMatch.reason}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -223,21 +215,17 @@ export function MixPlanClient() {
     window.open(url, "_blank", "noopener,noreferrer");
   };
 
-  const handlePrint = () => {
-    window.print();
-  };
-
   const handleSaveHistory = () => {
     saveCurrentSessionToHistory();
-    showToast("Saved calibration to offline IndexedDB history.");
+    showToast("Saved calibration to offline history.");
   };
 
   if (!mix) {
     return (
       <div className="glass-card p-8 text-center space-y-2">
-        <h1 className="text-xl font-bold text-[#111615]">Complete Previous Steps</h1>
+        <h1 className="text-xl font-bold text-[#111615]">{dict.pages.mixTitle}</h1>
         <p className="text-sm text-[#111615]/65">
-          Check that dosage rate, nozzle flow, walking pace, and field area are all greater than 0.
+          {dict.scan.verifyBlockedHint}
         </p>
       </div>
     );
@@ -250,14 +238,14 @@ export function MixPlanClient() {
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0B2E25] text-[#D5F549] text-[11px] font-bold telemetry-num mb-2 print:hidden">
             <Beaker className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>STEP 5 OF 5 • ZERO-WASTE MIX CARD</span>
+            <span>STEP 5 / 5</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111615]">
-            Final Calibrated Tank Mix
+            {dict.pages.mixTitle}
           </h1>
-          <p className="text-xs sm:text-sm text-[#111615]/65 hc-muted">
-            {scan.productName} • {field.areaValue} {activeLandUnit.label} (
-            {telemetry.plotAreaHa.toFixed(2)} ha) •{" "}
+          <p dir="ltr" className="text-xs sm:text-sm text-[#111615]/65 hc-muted text-start">
+            {scan.productName} · {field.areaValue} {activeLandUnit.shortLabel} (
+            {telemetry.plotAreaHa.toFixed(2)} ha) ·{" "}
             {telemetry.applicationRateLha.toFixed(0)} L/ha
           </p>
         </div>
@@ -265,10 +253,12 @@ export function MixPlanClient() {
         <button
           type="button"
           onClick={() => setHistoryOpen((o) => !o)}
-          className="print:hidden min-h-[44px] px-4 rounded-full bg-white/85 border border-[#111615]/12 text-xs font-bold text-[#111615] inline-flex items-center gap-2 hover:bg-white cursor-pointer self-start"
+          className="print:hidden min-h-[48px] px-4 rounded-full bg-white border border-[#111615]/14 text-xs font-bold text-[#111615] inline-flex items-center gap-2 hover:bg-[#F4F6F1] cursor-pointer self-start"
         >
           <History className="w-4 h-4 text-[#113F32]" aria-hidden="true" />
-          <span>Saved History ({history.length})</span>
+          <span>
+            {dict.mix.savedHistoryButton} ({history.length})
+          </span>
         </button>
       </div>
 
@@ -298,9 +288,6 @@ export function MixPlanClient() {
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-widest text-white/55">
-                Calibrated Knapsack Recipe
-              </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-white mt-0.5">
                 {scan.productName}
               </h2>
@@ -317,46 +304,48 @@ export function MixPlanClient() {
             </span>
           </div>
 
-          {/* Giant Electric-Lime KPI Pair */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="rounded-[22px] bg-white/8 border border-white/12 p-4 space-y-1">
               <div className="text-xs font-semibold text-white/65">
-                Full Tanks to Mix
+                {dict.mix.fullTanksLabel}
               </div>
               <div dir="ltr" className="telemetry-num text-4xl sm:text-[44px] font-extrabold text-[#D5F549] leading-none">
                 {mix.fullTanks} Full
               </div>
               <div dir="ltr" className="text-xs text-white/75 telemetry-num">
-                Each filled to {formatWater(field.tankLiters)}
+                {formatWater(field.tankLiters)}
               </div>
             </div>
 
             <div className="rounded-[22px] bg-white/8 border border-white/12 p-4 space-y-1">
               <div className="text-xs font-semibold text-white/65">
-                Dose per Full Tank
+                {dict.mix.dosePerFullTankLabel}
               </div>
               <div dir="ltr" className="telemetry-num text-4xl sm:text-[44px] font-extrabold text-[#D5F549] leading-none">
                 {formatDose(mix.chemicalPerFullTankSmallUnit)}
               </div>
               <div dir="ltr" className="text-xs text-white/75 telemetry-num">
-                {mix.fullCapsPerTank} full caps
-                {mix.partialCapFraction >= 0.05
-                  ? ` + ${Math.round(mix.partialCapFraction * 100)}% cap`
-                  : ""}
+                {isDry
+                  ? "Weight (g)"
+                  : `${mix.fullCapsPerTank} full caps${
+                      mix.partialCapFraction >= 0.05
+                        ? ` + ${Math.round(mix.partialCapFraction * 100)}%`
+                        : ""
+                    }`}
               </div>
             </div>
           </div>
 
-          {/* Final Partial Tank — Animated Zero-Leftover Fill Bar */}
+          {/* Final Partial Tank */}
           <div className="rounded-[22px] bg-white/6 border border-white/12 p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-white">
-                Final Partial Tank (Zero-Leftover Mix)
+                {dict.mix.partialTankLabel}
               </span>
               <span dir="ltr" className="telemetry-num font-extrabold text-[#B9F3CC]">
                 {mix.hasPartialTank
                   ? `${formatWater(mix.partialTankLiters)} / ${formatWater(field.tankLiters)} · ${Math.round(mix.partialTankPercent)}%`
-                  : "Exact Fit · 0 L Leftover"}
+                  : "0 L Leftover"}
               </span>
             </div>
 
@@ -376,73 +365,35 @@ export function MixPlanClient() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
-              <span>
-                {mix.hasPartialTank
-                  ? `Add exactly ${formatDose(partialDoseSmall)} of chemical to that last partial tank.`
-                  : "All tank loads fill completely to 100% with zero leftover spray."}
-              </span>
-            </div>
+            {mix.hasPartialTank && (
+              <div dir="ltr" className="text-xs text-white/85 telemetry-num">
+                +{formatDose(partialDoseSmall)}
+              </div>
+            )}
           </div>
         </section>
 
-        {/* Card B — Sunset Peach-to-Mint "Waste Prevented" Wallet Card */}
+        {/* Card B — Honest Measured Nozzle Waste Avoided Card (NO invented Shield Score!) */}
         <section className="lg:col-span-5 savings-wallet p-6 sm:p-7 flex flex-col justify-between gap-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#111615]/65">
-                Waste Prevented Wallet
-              </div>
+          <div>
+            <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#111615]/70">
+              {dict.mix.wasteCardTitle}
+            </div>
+            {scan.pricePerLiterOrKg > 0 ? (
               <div dir="ltr" className="telemetry-num text-4xl sm:text-[48px] font-extrabold text-[#111615] leading-tight mt-1">
                 {formatCurrency(mix.moneySaved, currencyCode, customCurrencySymbol)}
               </div>
-              <div className="text-sm font-bold text-[#111615]/80">
-                Estimated savings on this single plot
+            ) : (
+              <div className="text-lg font-extrabold text-[#111615] mt-2">
+                Enter bottle price on Step 1 to estimate cost savings.
               </div>
-            </div>
-
-            {/* Compact Semicircular "Precision Shield" Score Gauge */}
-            <div className="flex flex-col items-center shrink-0">
-              <svg viewBox="0 0 100 58" className="w-24 h-14" aria-hidden="true">
-                <path
-                  d="M 10 50 A 40 40 0 0 1 90 50"
-                  fill="none"
-                  stroke="rgba(17,22,21,0.14)"
-                  strokeWidth="9"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M 10 50 A 40 40 0 0 1 90 50"
-                  fill="none"
-                  stroke="#0B2E25"
-                  strokeWidth="9"
-                  strokeLinecap="round"
-                  strokeDasharray={125.6}
-                  strokeDashoffset={125.6 * (1 - precisionScore / 100)}
-                />
-                <text
-                  x="50"
-                  y="48"
-                  textAnchor="middle"
-                  fontSize="16"
-                  fontWeight="800"
-                  fontFamily="monospace"
-                  fill="#111615"
-                >
-                  {precisionScore}
-                </text>
-              </svg>
-              <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#0B2E25] flex items-center gap-0.5 -mt-0.5">
-                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                Shield Score
-              </span>
-            </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-white/65 border border-[#111615]/10 p-3.5 space-y-0.5">
-              <div className="text-[11px] font-bold text-[#111615]/65">
-                Chemical Waste Prevented
+            <div className="rounded-2xl bg-white/70 border border-[#111615]/10 p-3.5 space-y-0.5">
+              <div className="text-[11px] font-bold text-[#111615]/70">
+                {dict.mix.wastePreventedLabel}
               </div>
               <div dir="ltr" className="telemetry-num text-xl font-extrabold text-[#0B2E25]">
                 {formatDose(wastePreventedSmall)}
@@ -450,66 +401,61 @@ export function MixPlanClient() {
             </div>
             <div className="rounded-2xl bg-[#111615] text-white p-3.5 space-y-0.5">
               <div className="text-[11px] font-semibold text-white/70">
-                Over-Application Avoided
+                {dict.mix.overAppLabel}
               </div>
               <div dir="ltr" className="telemetry-num text-xl font-extrabold text-[#D5F549]">
-                -{Math.round(mix.overApplicationPercentPrevented)}%
+                +{Math.round(mix.overApplicationPercentPrevented)}%
               </div>
             </div>
           </div>
 
-          <p className="text-xs font-semibold text-[#111615]/75 leading-relaxed">
-            Calculated against worn-nozzle discharge ({telemetry.wear.percent >= 0 ? "+" : ""}
-            {telemetry.wear.percent.toFixed(1)}% vs. rated) and uncalibrated partial-tank rounding waste.
+          <p className="text-xs font-semibold text-[#111615]/80 leading-relaxed">
+            {dict.mix.savingsEstimateNote}
           </p>
         </section>
       </div>
 
-      {/* MIDDLE ROW — Visual Bottle-Cap Guide (Low-Literacy Hero Feature) */}
+      {/* MIDDLE ROW — Visual Bottle-Cap Guide (or Weight-Only Guard for Dry Mass Units) */}
       <section className="glass-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-extrabold tracking-tight text-[#111615]">
-              Visual Bottle-Cap Measuring Guide
-            </h2>
-            <p className="text-xs text-[#111615]/65 hc-muted">
-              Pour using your {Math.round(scan.capSizeMl)} mL cap — graduated lines mark 1/4, 1/2, and 3/4 fill levels.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#113F32]/10 text-[#113F32] text-xs font-bold">
-            <Info className="w-3.5 h-3.5" aria-hidden="true" />
-            Cap size: {Math.round(scan.capSizeMl)} mL
-          </span>
+          <h2 className="text-lg font-extrabold tracking-tight text-[#111615]">
+            {isDry ? "Weight Measurement Guide" : "Visual Bottle-Cap Measuring Guide"}
+          </h2>
+          {!isDry && (
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#113F32]/10 text-[#113F32] text-xs font-bold">
+              <Info className="w-3.5 h-3.5" aria-hidden="true" />
+              {Math.round(scan.capSizeMl)} mL
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <BottleCapGuide
-            title="For Each Full Tank"
-            subtitle={`Fill tank to ${formatWater(field.tankLiters)} clean water`}
+            title={dict.mix.dosePerFullTankLabel}
+            subtitle={formatWater(field.tankLiters)}
             doseSmallUnit={mix.chemicalPerFullTankSmallUnit}
             unitLabel={smallUnitLabel}
             capSizeMl={scan.capSizeMl}
+            solidMassNotice={dict.mix.solidMassNotice}
             accentColor="#22C55E"
           />
 
           {mix.hasPartialTank ? (
             <BottleCapGuide
-              title="For Final Partial Tank"
-              subtitle={`Fill tank to ${formatWater(mix.partialTankLiters)} (${Math.round(mix.partialTankPercent)}%) water`}
+              title={dict.mix.partialTankLabel}
+              subtitle={`${formatWater(mix.partialTankLiters)} (${Math.round(mix.partialTankPercent)}%)`}
               doseSmallUnit={partialDoseSmall}
               unitLabel={smallUnitLabel}
               capSizeMl={scan.capSizeMl}
+              solidMassNotice={dict.mix.solidMassNotice}
               accentColor="#F59E0B"
             />
           ) : (
             <div className="rounded-[22px] bg-[#F0FDF4] border border-[#16A34A]/25 p-5 flex flex-col justify-center items-start gap-2">
               <CheckCircle2 className="w-7 h-7 text-[#16A34A]" aria-hidden="true" />
               <div className="font-extrabold text-sm text-[#0B2E25]">
-                No Partial Tank Needed!
+                0 L Leftover
               </div>
-              <p className="text-xs text-[#111615]/70">
-                Your plot matches an exact number of full {formatWater(field.tankLiters)} knapsack loads.
-              </p>
             </div>
           )}
         </div>
@@ -528,7 +474,7 @@ export function MixPlanClient() {
             <ShieldAlert className="w-6 h-6 text-[#DC2626] shrink-0 mt-0.5" aria-hidden="true" />
             <div className="text-xs sm:text-sm space-y-0.5">
               <div className="font-extrabold">
-                Global HHP Warning: {hhpMatch.name}
+                {dict.safety.restrictedBannerTitle}: {hhpMatch.name}
               </div>
               <p>{hhpMatch.reason}</p>
             </div>
@@ -545,7 +491,7 @@ export function MixPlanClient() {
                 {whoInfo.bandLabel}
               </span>
               <span className="text-xs font-bold text-[#111615]">
-                Mandatory PPE Checklist
+                {dict.safety.wearPpe}
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -559,20 +505,33 @@ export function MixPlanClient() {
                 </span>
               ))}
             </div>
+            <details className="rounded-xl bg-white/80 border border-[#111615]/12 px-3 text-xs text-[#111615]">
+              <summary className="min-h-[48px] flex items-center font-bold cursor-pointer select-none">
+                Source &amp; formula notes (WHO/FAO)
+              </summary>
+              <div className="pb-3 space-y-1 text-[11px] font-medium text-[#111615]/80">
+                <p>
+                  {WHO_SAFETY_PROVENANCE.reference} · Verified {WHO_SAFETY_PROVENANCE.lastVerifiedDate}.{" "}
+                  {WHO_SAFETY_PROVENANCE.disclaimer}
+                </p>
+                <p className="telemetry-num">
+                  Application rate (L/ha) = (10,000 × flow_Lpm) / (swath_m × speed_mpm)
+                </p>
+              </div>
+            </details>
           </div>
 
-          {/* Pre-Harvest Interval Countdown Badge */}
           <div className="rounded-2xl bg-[#111615] text-white px-5 py-4 flex items-center gap-3.5 shrink-0">
             <CalendarClock className="w-7 h-7 text-[#D5F549] shrink-0" aria-hidden="true" />
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-white/65">
-                Pre-Harvest Wait (PHI)
+                {dict.mix.phiTitle}
               </div>
-              <div className="telemetry-num text-2xl font-extrabold text-[#D5F549] leading-tight">
-                {scan.preHarvestIntervalDays ?? 14} Days
+              <div dir="ltr" className="telemetry-num text-2xl font-extrabold text-[#D5F549] leading-tight">
+                {scan.preHarvestIntervalDays ?? "—"} Days
               </div>
               <div className="text-[11px] text-white/75">
-                Wait after spraying before harvest
+                {dict.mix.phiWaitSubtitle}
               </div>
             </div>
           </div>
@@ -593,12 +552,12 @@ export function MixPlanClient() {
           {isSpeaking ? (
             <>
               <Square className="w-4 h-4 fill-current shrink-0" aria-hidden="true" />
-              <span>Stop Voice Guide</span>
+              <span>{dict.mix.stopListenButton}</span>
             </>
           ) : (
             <>
               <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Listen to Mix Recipe</span>
+              <span>{dict.mix.listenButton}</span>
             </>
           )}
         </button>
@@ -606,19 +565,19 @@ export function MixPlanClient() {
         <button
           type="button"
           onClick={handleWhatsAppShare}
-          className="min-h-[54px] px-4 rounded-2xl bg-[#16A34A] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-[#15803D] cursor-pointer transition-colors"
+          className="min-h-[54px] px-4 rounded-2xl bg-[#15803D] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-[#166534] cursor-pointer transition-colors"
         >
           <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Share on WhatsApp</span>
+          <span>{dict.mix.whatsappButton}</span>
         </button>
 
         <button
           type="button"
-          onClick={handlePrint}
+          onClick={() => window.print()}
           className="min-h-[54px] px-4 rounded-2xl bg-white/90 border border-[#111615]/15 text-[#111615] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-white cursor-pointer transition-colors"
         >
           <Printer className="w-4 h-4 text-[#113F32] shrink-0" aria-hidden="true" />
-          <span>Print / Save PDF</span>
+          <span>{dict.mix.printButton}</span>
         </button>
 
         <button
@@ -627,11 +586,11 @@ export function MixPlanClient() {
           className="min-h-[54px] px-4 rounded-2xl bg-[#D5F549] text-[#111615] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 hover:brightness-95 cursor-pointer transition-all"
         >
           <BookmarkPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Save to History</span>
+          <span>{dict.mix.saveHistoryButton}</span>
         </button>
       </section>
 
-      {/* LOCAL INDEXEDDB CALIBRATION HISTORY DRAWER */}
+      {/* LOCAL HISTORY DRAWER */}
       <AnimatePresence initial={false}>
         {historyOpen && (
           <motion.section
@@ -642,20 +601,15 @@ export function MixPlanClient() {
           >
             <div className="glass-card p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-extrabold text-[#111615]">
-                    Offline Calibration History
-                  </h2>
-                  <p className="text-xs text-[#111615]/65 hc-muted">
-                    Stored privately in your browser (IndexedDB / localStorage) — zero login required.
-                  </p>
-                </div>
+                <h2 className="text-lg font-extrabold text-[#111615]">
+                  {dict.mix.savedHistoryButton}
+                </h2>
                 <div className="flex items-center gap-2">
                   {history.length > 0 && (
                     <button
                       type="button"
                       onClick={clearHistory}
-                      className="min-h-[38px] px-3 rounded-full text-xs font-bold text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
+                      className="min-h-[48px] px-3 rounded-full text-xs font-bold text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
                     >
                       Clear All
                     </button>
@@ -664,7 +618,7 @@ export function MixPlanClient() {
                     type="button"
                     onClick={() => setHistoryOpen(false)}
                     aria-label="Close history"
-                    className="min-w-[40px] min-h-[40px] rounded-full hover:bg-[#111615]/5 flex items-center justify-center cursor-pointer"
+                    className="min-w-[48px] min-h-[48px] rounded-full hover:bg-[#111615]/5 flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -673,7 +627,7 @@ export function MixPlanClient() {
 
               {history.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#111615]/20 p-6 text-center text-xs text-[#111615]/60">
-                  No saved calibrations yet. Tap <strong>Save to History</strong> to log this plot and track nozzle wear over time.
+                  No saved calibrations yet.
                 </div>
               ) : (
                 <ul className="space-y-2">
@@ -686,20 +640,19 @@ export function MixPlanClient() {
                         <div className="font-bold text-sm text-[#111615]">
                           {rec.chemicalName} — {rec.label}
                         </div>
-                        <div className="text-xs telemetry-num text-[#111615]/65">
+                        <div dir="ltr" className="text-xs telemetry-num text-[#111615]/65">
                           {new Date(rec.createdAt).toLocaleDateString()} ·{" "}
                           {rec.fullTanks} full
                           {rec.partialTankLiters > 0 ? " + 1 partial" : ""} · Wear{" "}
                           {rec.nozzleWearPercent >= 0 ? "+" : ""}
-                          {rec.nozzleWearPercent.toFixed(1)}% · Saved{" "}
-                          {formatCurrency(rec.moneySaved, rec.currencyCode)}
+                          {rec.nozzleWearPercent.toFixed(1)}%
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => deleteHistoryRecord(rec.id)}
                         aria-label={`Delete history record ${rec.chemicalName}`}
-                        className="min-w-[40px] min-h-[40px] rounded-full text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
+                        className="min-w-[48px] min-h-[48px] rounded-full text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>

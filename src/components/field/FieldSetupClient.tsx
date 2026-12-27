@@ -155,7 +155,7 @@ export function FieldSetupClient() {
           type="button"
           onClick={() => setKeypadOpen((o) => !o)}
           aria-expanded={keypadOpen}
-          className="min-h-[44px] px-4 rounded-full bg-white/85 border border-[#111615]/12 text-xs font-bold text-[#111615] inline-flex items-center gap-2 hover:bg-white cursor-pointer self-start"
+          className="min-h-[48px] px-4 rounded-full bg-white border border-[#111615]/14 text-xs font-bold text-[#111615] inline-flex items-center gap-2 hover:bg-[#F4F6F1] cursor-pointer self-start"
         >
           <Keyboard className="w-4 h-4 text-[#113F32]" aria-hidden="true" />
           <span>{keypadOpen ? "Hide Thumb Keypad" : "Show Thumb Keypad"}</span>
@@ -224,26 +224,26 @@ export function FieldSetupClient() {
 
               {/* Bottom Crisp White Standard Equivalents Panel */}
               <div className="bg-white p-5 sm:p-6 pt-8 space-y-3 text-[#111615]">
-                <div className="text-[11px] font-bold text-[#111615]/55 uppercase tracking-wider">
+                <div className="text-[11px] font-bold text-[#111615]/75 uppercase tracking-wider">
                   Instant Standard Equivalents
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="rounded-2xl bg-[#F4F6F1] p-2.5 sm:p-3 border border-[#111615]/8">
-                    <div className="text-[10px] font-bold text-[#111615]/55">Hectares</div>
+                    <div className="text-[10px] font-bold text-[#111615]/75">Hectares</div>
                     <div dir="ltr" className="telemetry-num text-base sm:text-xl font-extrabold text-[#0B2E25] text-start">
                       {plotHa.toFixed(2)}
                     </div>
                     <div className="text-[10px] font-semibold text-[#113F32]">ha</div>
                   </div>
                   <div className="rounded-2xl bg-[#F4F6F1] p-2.5 sm:p-3 border border-[#111615]/8">
-                    <div className="text-[10px] font-bold text-[#111615]/55">Acres</div>
+                    <div className="text-[10px] font-bold text-[#111615]/75">Acres</div>
                     <div dir="ltr" className="telemetry-num text-base sm:text-xl font-extrabold text-[#0B2E25] text-start">
                       {plotAcres.toFixed(2)}
                     </div>
                     <div className="text-[10px] font-semibold text-[#113F32]">ac</div>
                   </div>
                   <div className="rounded-2xl bg-[#F4F6F1] p-2.5 sm:p-3 border border-[#111615]/8">
-                    <div className="text-[10px] font-bold text-[#111615]/55">Sq Meters</div>
+                    <div className="text-[10px] font-bold text-[#111615]/75">Sq Meters</div>
                     <div dir="ltr" className="telemetry-num text-sm sm:text-lg font-extrabold text-[#0B2E25] text-start whitespace-nowrap">
                       {Math.round(plotSqMeters).toLocaleString("en-US")}
                     </div>
@@ -263,7 +263,7 @@ export function FieldSetupClient() {
                       key={chip.id}
                       type="button"
                       onClick={() => setRegionFilter(chip.id)}
-                      className={`min-h-[38px] px-3.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                      className={`min-h-[48px] px-3.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
                         active
                           ? "bg-[#111615] text-[#D5F549] border-[#111615]"
                           : "bg-white/80 text-[#111615]/75 border-[#111615]/12 hover:bg-white"
@@ -284,7 +284,7 @@ export function FieldSetupClient() {
                       key={unit.id}
                       type="button"
                       onClick={() => updateField({ areaUnitId: unit.id })}
-                      className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                      className={`min-h-[48px] px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
                         active
                           ? "bg-[#0B2E25] text-white border-[#0B2E25]"
                           : "bg-white/75 text-[#111615] border-[#111615]/10 hover:bg-white"
@@ -349,8 +349,8 @@ export function FieldSetupClient() {
                   <Beaker className="w-5 h-5 text-[#113F32]" aria-hidden="true" />
                   <span>Measuring Cap / Scoop Size</span>
                 </h2>
-                <p className="text-xs text-[#111615]/65 hc-muted mt-0.5">
-                  Most pesticide bottle caps hold 20 mL or 25 mL — check the embossed mark inside your cap.
+                <p className="text-xs text-[#111615]/70 hc-muted mt-0.5">
+                  Many bottle caps hold 20 mL or 25 mL. Check the mark inside your cap before measuring liquids.
                 </p>
               </div>
             </div>
@@ -444,7 +444,7 @@ export function FieldSetupClient() {
               onClick={() => router.push("/mix")}
               className="w-full min-h-[58px] ps-6 pe-2.5 rounded-full bg-[#111615] text-white font-bold text-sm sm:text-base flex items-center justify-between gap-3 shadow-[0_14px_34px_rgba(17,22,21,0.28)] hover:bg-[#0B2E25] active:scale-[0.99] transition-all cursor-pointer"
             >
-              <span>Generate Final Calibrated Mix Card</span>
+              <span>Open mix card</span>
               <span className="w-11 h-11 rounded-full bg-[#D5F549] text-[#111615] flex items-center justify-center shrink-0">
                 <ArrowRight className="w-5 h-5" aria-hidden="true" />
               </span>

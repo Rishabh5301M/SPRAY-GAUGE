@@ -130,7 +130,7 @@ export function SunlitHeroBanner() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold tracking-wide">
               <WifiOff className="w-3.5 h-3.5 text-[#D5F549]" aria-hidden="true" />
-              <span>Offline PWA Ready</span>
+              <span>{dict.offline.engineValue}</span>
             </span>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold tracking-wide">
               <Globe2 className="w-3.5 h-3.5 text-[#D5F549]" aria-hidden="true" />
@@ -143,12 +143,11 @@ export function SunlitHeroBanner() {
           </div>
 
           <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight leading-[1.08] text-white">
-            Precision Spraying.{" "}
-            <span className="text-[#D5F549]">Zero Guesswork.</span> Zero Waste.
+            Calibrate your knapsack sprayer.
           </h1>
 
           <p className="text-white/90 text-sm sm:text-base max-w-xl leading-relaxed font-medium">
-            {dict.brandTagline} for smallholder farmers worldwide — scan any bottle label, check WHO hazards, and calibrate your knapsack sprayer in under two minutes with zero login.
+            Read the label, measure nozzle flow and walking pace, then calculate water and product per tank. Always check every number against the physical bottle.
           </p>
         </motion.div>
 
@@ -165,11 +164,11 @@ export function SunlitHeroBanner() {
           >
             <Zap className="w-4 h-4 fill-current" aria-hidden="true" />
             <span>
-              {demoModeActive ? "Worn-Nozzle Demo Active" : "Load Worn-Nozzle Demo"}
+              {demoModeActive ? "Sample demo loaded" : "Load sample demo"}
             </span>
           </button>
-          <span className="text-[11px] font-medium text-white/80 text-center lg:text-end">
-            Simulates a +28% worn nozzle on 2.2 acres of maize
+          <span className="text-[11px] font-medium text-white/85 text-center lg:text-end">
+            Scripted example: +28% worn tip on 2.2 ac maize
           </span>
         </motion.div>
       </div>

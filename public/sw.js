@@ -1,4 +1,5 @@
-const CACHE_NAME = "spray-gauge-offline-v1";
+const CACHE_PREFIX = "spray-gauge-";
+const CACHE_NAME = `${CACHE_PREFIX}offline-v2`;
 const APP_ROUTES = ["/", "/nozzle", "/pace", "/field", "/mix", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -7,7 +8,9 @@ self.addEventListener("install", (event) => {
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(APP_ROUTES))
       .then(() => self.skipWaiting())
-      .catch(() => {})
+      .catch((err) => {
+        console.error("[SprayGauge SW] Precache failed during install:", err);
+      })
   );
 });
 
@@ -18,11 +21,15 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            // Strictly clean up only SprayGauge caches — never delete unrelated origin caches
+            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
             .map((key) => caches.delete(key))
         )
       )
       .then(() => self.clients.claim())
+      .catch((err) => {
+        console.error("[SprayGauge SW] Cache cleanup failed during activate:", err);
+      })
   );
 });
 
@@ -31,16 +38,17 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Skip API calls so Vision scanning always hits live network
   if (url.pathname.startsWith("/api/")) return;
 
-  // Navigation requests (HTML): network-first, fall back to cache
+  // HTML navigations: network-first with cached fallback
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          if (response && response.ok) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((cached) => cached || caches.match("/")))
@@ -48,7 +56,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets & fonts: cache-first, populate on miss
+  // Same-origin static assets: cache-first, populate on miss
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {
@@ -61,7 +69,10 @@ self.addEventListener("fetch", (event) => {
             }
             return response;
           })
-          .catch(() => cached);
+          .catch((err) => {
+            console.warn("[SprayGauge SW] Asset fetch failed offline:", url.pathname, err);
+            return cached;
+          });
       })
     );
   }

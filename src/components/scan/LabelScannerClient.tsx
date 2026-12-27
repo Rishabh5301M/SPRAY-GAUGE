@@ -25,11 +25,13 @@ import {
   Info,
   Video,
   VideoOff,
+  AlertTriangle,
 } from "lucide-react";
 import { useCalibrationStore } from "@/store/useCalibrationStore";
 import {
   detectRestrictedChemical,
   getWhoClassInfo,
+  WHO_SAFETY_PROVENANCE,
   type PpeRequirement,
   type WhoHazardClass,
 } from "@/lib/safety";
@@ -38,6 +40,11 @@ import { getCurrency } from "@/lib/currencies";
 import { getDictionary } from "@/lib/i18n";
 import type { LabelRateUnit } from "@/lib/agronomy";
 import { enhanceLabelImage, runClientOcr } from "@/lib/ocr";
+import {
+  evaluateLabelReadiness,
+  type ExtractionStatus,
+  type LabelFieldStatuses,
+} from "@/lib/label-validation";
 
 type VerificationStepStatus = "pending" | "active" | "done";
 
@@ -108,20 +115,53 @@ export function LabelScannerClient() {
 
   const [isScanning, setIsScanning] = useState(false);
   const [verifySteps, setVerifySteps] = useState<VerificationStep[]>(INITIAL_VERIFY_STEPS);
-  const [scanConfidence, setScanConfidence] = useState<number>(scan.confidence ?? 96);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
 
-  const whoInfo = useMemo(() => getWhoClassInfo(scan.whoClass), [scan.whoClass]);
+  const whoInfo = useMemo(
+    () => (scan.whoClass ? getWhoClassInfo(scan.whoClass) : null),
+    [scan.whoClass]
+  );
+
   const hhpMatch = useMemo(
     () =>
       detectRestrictedChemical(
-        `${scan.productName} ${scan.activeIngredient} ${scan.rawLabelText}`
+        `${scan.productName} ${scan.activeIngredient ?? ""} ${scan.rawLabelText}`
       ),
     [scan.productName, scan.activeIngredient, scan.rawLabelText]
   );
 
-  // Clean up webcam stream on unmount
+  const canContinue = useMemo(
+    () =>
+      evaluateLabelReadiness({
+        labelRatePerHa: scan.labelRatePerHa,
+        whoClass: scan.whoClass,
+        preHarvestIntervalDays: scan.preHarvestIntervalDays,
+        labelVerified: scan.labelVerified,
+      }),
+    [scan.labelRatePerHa, scan.whoClass, scan.preHarvestIntervalDays, scan.labelVerified]
+  );
+
+  const statuses: LabelFieldStatuses = scan.fieldStatuses ?? {
+    labelRatePerHa: scan.labelRatePerHa !== null ? "needs_review" : "unreadable",
+    activeIngredient: scan.activeIngredient !== null ? "needs_review" : "unreadable",
+    whoClass: scan.whoClass !== null ? "needs_review" : "unreadable",
+    preHarvestIntervalDays: scan.preHarvestIntervalDays !== null ? "needs_review" : "unreadable",
+  };
+
+  const statusMeta = (st: ExtractionStatus) => {
+    switch (st) {
+      case "user_confirmed":
+        return { label: dict.scan.statusConfirmed, cls: "bg-[#DCFCE7] text-[#166534] border-[#86EFAC]" };
+      case "detected":
+        return { label: dict.scan.statusDetected, cls: "bg-[#E0F2FE] text-[#075985] border-[#7DD3FC]" };
+      case "needs_review":
+        return { label: dict.scan.statusNeedsReview, cls: "bg-[#FEF3C7] text-[#92400E] border-[#FCD34D]" };
+      case "unreadable":
+        return { label: dict.scan.statusUnreadable, cls: "bg-[#FEE2E2] text-[#991B1B] border-[#FCA5A5]" };
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (streamRef.current) {
@@ -158,7 +198,7 @@ export function LabelScannerClient() {
         }
       });
     } catch {
-      setWebcamError("Camera access unavailable — using photo upload instead.");
+      setScanNotice("Camera unavailable. Pick a photo from your device instead.");
       cameraInputRef.current?.click();
     }
   }, []);
@@ -174,18 +214,14 @@ export function LabelScannerClient() {
       setIsScanning(true);
       setScanNotice(null);
       setOcrProgress(0);
-      setScanConfidence(18);
       setVerifySteps(INITIAL_VERIFY_STEPS.map((s) => ({ ...s, status: "pending" })));
 
-      // Step 1: Enhance image
       setStepStatus("enhance", "active");
       const processedUrl = await enhanceLabelImage(dataUrl, contrastEnhance);
       updateScan({ labelImageDataUrl: processedUrl, labelVerified: false });
-      await new Promise((r) => setTimeout(r, 320));
+      await new Promise((r) => setTimeout(r, 250));
       setStepStatus("enhance", "done");
-      setScanConfidence(38);
 
-      // Step 2: Call Gemini Vision backend API
       setStepStatus("read", "active");
       let geminiSuccess = false;
 
@@ -197,101 +233,106 @@ export function LabelScannerClient() {
         });
         const payload = await res.json();
 
+        if (!res.ok) {
+          setScanNotice(payload?.error || `Scan request rejected (HTTP ${res.status}).`);
+          setStepStatus("read", "done");
+          setStepStatus("hhp", "done");
+          setStepStatus("validate", "done");
+          setIsScanning(false);
+          return;
+        }
+
         if (payload?.ok && payload?.data) {
           geminiSuccess = true;
           const d = payload.data;
           setStepStatus("read", "done");
-          setScanConfidence(Math.max(45, Math.min(100, d.confidence ?? 88)));
 
-          // Step 3: WHO/FAO HHP watchlist check
           setStepStatus("hhp", "active");
-          await new Promise((r) => setTimeout(r, 280));
+          await new Promise((r) => setTimeout(r, 220));
           setStepStatus("hhp", "done");
 
-          // Step 4: Validate units
           setStepStatus("validate", "active");
           const mappedRateUnit: LabelRateUnit =
             d.unit === "g" ? "g/ha" : "mL/ha";
           const convertedRate =
-            d.unit === "fl oz"
-              ? Math.round(d.labelRatePerHa * 29.5735)
-              : d.labelRatePerHa;
+            d.labelRatePerHa !== null
+              ? d.unit === "fl oz"
+                ? Math.round(d.labelRatePerHa * 29.5735)
+                : d.labelRatePerHa
+              : null;
 
           updateScan({
-            productName: d.productName,
-            activeIngredient: d.activeIngredient,
-            formulation: d.formulation,
-            cropContext: d.targetCrop,
+            productName: d.productName ?? "",
+            activeIngredient: d.activeIngredient ?? null,
+            formulation: d.formulation ?? null,
+            cropContext: d.targetCrop ?? "",
             labelRatePerHa: convertedRate,
             rateUnit: mappedRateUnit,
-            whoClass: d.whoClass,
-            preHarvestIntervalDays: d.preHarvestIntervalDays,
-            confidence: d.confidence,
-            warnings: d.warnings,
+            whoClass: d.whoClass ?? null,
+            preHarvestIntervalDays: d.preHarvestIntervalDays ?? null,
+            fieldStatuses: d.fieldStatuses,
+            warnings: d.warnings ?? [],
             scanSource: "gemini",
-            rawLabelText: `${d.productName} ${d.activeIngredient} ${d.targetCrop}`,
+            rawLabelText: `${d.productName ?? ""} ${d.activeIngredient ?? ""} ${d.targetCrop ?? ""}`,
             labelVerified: false,
           });
-          await new Promise((r) => setTimeout(r, 260));
+          await new Promise((r) => setTimeout(r, 200));
           setStepStatus("validate", "done");
-          setScanNotice(`Label extracted via Gemini Vision (${d.confidence}% match confidence).`);
+          setScanNotice("Text read. Check every number against the physical bottle before continuing.");
         } else if (payload?.reason) {
           setScanNotice(payload.reason);
         }
       } catch {
-        setScanNotice("Offline mode detected — running client-side browser OCR.");
+        setScanNotice("Offline mode detected — running local browser OCR.");
       }
 
-      // Graceful client-side Tesseract.js fallback
       if (!geminiSuccess) {
         try {
           const ocr = await runClientOcr(processedUrl, (pct) => {
             setOcrProgress(pct);
-            setScanConfidence(Math.max(30, Math.min(82, Math.round(35 + pct * 0.45))));
           });
           setStepStatus("read", "done");
 
           setStepStatus("hhp", "active");
-          await new Promise((r) => setTimeout(r, 260));
+          await new Promise((r) => setTimeout(r, 200));
           setStepStatus("hhp", "done");
 
           setStepStatus("validate", "active");
           updateScan({
-            productName: ocr.productName,
+            productName: ocr.productName ?? "",
             activeIngredient: ocr.activeIngredient,
             formulation: ocr.formulation,
-            cropContext: ocr.targetCrop,
+            cropContext: ocr.targetCrop ?? "",
             labelRatePerHa: ocr.labelRatePerHa,
-            rateUnit: ocr.rateUnit,
+            rateUnit: ocr.rateUnit ?? "mL/ha",
             whoClass: ocr.whoClass,
             preHarvestIntervalDays: ocr.preHarvestIntervalDays,
-            confidence: ocr.confidence,
+            fieldStatuses: ocr.fieldStatuses,
             warnings: ocr.warnings,
             scanSource: "tesseract",
             rawLabelText: ocr.rawText,
             labelVerified: false,
           });
-          setScanConfidence(ocr.confidence);
-          await new Promise((r) => setTimeout(r, 240));
+          await new Promise((r) => setTimeout(r, 200));
           setStepStatus("validate", "done");
           setScanNotice((prev) =>
             prev
-              ? `${prev} Offline OCR finished (${ocr.confidence}% confidence). Please verify every field.`
-              : `Offline browser OCR finished (${ocr.confidence}% confidence). Please verify every field.`
+              ? `${prev} Local OCR complete — enter any unreadable fields manually.`
+              : "Local OCR complete — enter any unreadable fields manually."
           );
         } catch {
           setStepStatus("read", "done");
           setStepStatus("hhp", "done");
           setStepStatus("validate", "done");
           setScanNotice(
-            "Could not auto-read this photo clearly. Enter the dosage values manually on the right or load a preset."
+            "Could not read this photo. Type each value from the physical bottle."
           );
         }
       }
 
       setTimeout(() => {
         setIsScanning(false);
-      }, 650);
+      }, 450);
     },
     [contrastEnhance, setStepStatus, updateScan]
   );
@@ -335,31 +376,38 @@ export function LabelScannerClient() {
     }
   };
 
+  // NEVER auto-set labelVerified: true — only navigate if explicitly verified and valid
   const handleConfirmAndNext = () => {
-    updateScan({ labelVerified: true });
+    if (!canContinue) return;
     router.push("/nozzle");
   };
+
+  const readabilityRows: Array<{ label: string; status: ExtractionStatus }> = [
+    { label: "Dosage Rate", status: statuses.labelRatePerHa },
+    { label: "Active Ingredient", status: statuses.activeIngredient },
+    { label: "WHO Hazard Band", status: statuses.whoClass },
+    { label: "Pre-Harvest Wait", status: statuses.preHarvestIntervalDays },
+  ];
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* LEFT COLUMN — Interactive Camera & Upload Viewfinder */}
       <section className="lg:col-span-6 space-y-4">
         <div className="glass-card p-4 sm:p-5 space-y-4">
-          {/* Header Row */}
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-extrabold tracking-tight text-[#111615]">
                 Label Viewfinder
               </h2>
               <p className="text-xs text-[#111615]/65 hc-muted">
-                Snap, drop, or pick a crop chemical label to extract dosage & WHO band.
+                Snap, drop, or pick a crop chemical label to extract legible fields.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setContrastEnhance((c) => !c)}
               aria-pressed={contrastEnhance}
-              className={`min-h-[40px] px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
+              className={`min-h-[48px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
                 contrastEnhance
                   ? "bg-[#0B2E25] text-[#D5F549] border-[#0B2E25]"
                   : "bg-white/80 text-[#111615] border-[#111615]/15 hover:bg-white"
@@ -370,7 +418,6 @@ export function LabelScannerClient() {
             </button>
           </div>
 
-          {/* Viewfinder Frame */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -386,7 +433,6 @@ export function LabelScannerClient() {
               isDragging ? "ring-4 ring-[#22C55E]" : ""
             }`}
           >
-            {/* Glowing Emerald Corner Brackets */}
             <div aria-hidden="true" className="pointer-events-none absolute inset-4 z-20">
               <span className="absolute top-0 start-0 w-9 h-9 border-t-[3.5px] border-s-[3.5px] border-[#22C55E] rounded-ts-[14px] shadow-[0_0_14px_rgba(34,197,94,0.65)]" />
               <span className="absolute top-0 end-0 w-9 h-9 border-t-[3.5px] border-e-[3.5px] border-[#22C55E] rounded-te-[14px] shadow-[0_0_14px_rgba(34,197,94,0.65)]" />
@@ -394,7 +440,6 @@ export function LabelScannerClient() {
               <span className="absolute bottom-0 end-0 w-9 h-9 border-b-[3.5px] border-e-[3.5px] border-[#22C55E] rounded-be-[14px] shadow-[0_0_14px_rgba(34,197,94,0.65)]" />
             </div>
 
-            {/* Animated Laser Scan Sweep Line */}
             {isScanning && (
               <motion.div
                 aria-hidden="true"
@@ -409,25 +454,8 @@ export function LabelScannerClient() {
               />
             )}
 
-            {/* Idle subtle scan pulse line */}
-            {!isScanning && !webcamActive && (
-              <motion.div
-                aria-hidden="true"
-                initial={{ top: "18%", opacity: 0.25 }}
-                animate={{ top: ["18%", "82%", "18%"], opacity: [0.18, 0.45, 0.18] }}
-                transition={{ duration: 5.5, repeat: Infinity, ease: "easeInOut" }}
-                className="absolute inset-x-8 z-10 h-[2px] rounded-full bg-[#D5F549]/60"
-              />
-            )}
-
-            {/* Content inside Viewfinder: Webcam OR Uploaded Label OR Styled Mockup Card */}
             {webcamActive ? (
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                className="w-full h-full object-cover"
-              />
+              <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
             ) : scan.labelImageDataUrl ? (
               <img
                 src={scan.labelImageDataUrl}
@@ -446,29 +474,27 @@ export function LabelScannerClient() {
                     Align bottle label inside frame
                   </p>
                   <p className="text-white/70 text-[11px] sm:text-xs leading-relaxed">
-                    Drag &amp; drop a photo here, tap Upload Photo, or use the emerald shutter button for camera capture.
+                    Drag &amp; drop a photo here, tap Upload Photo, or use the emerald shutter button.
                   </p>
                 </div>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-[#B9F3CC] max-w-[205px]">
                   <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Active: {scan.productName}</span>
+                  <span className="truncate">Active: {scan.productName || "Manual Entry"}</span>
                 </div>
               </div>
             )}
 
-            {/* Webcam Stop Button */}
             {webcamActive && (
               <button
                 type="button"
                 onClick={stopWebcam}
                 aria-label="Stop camera"
-                className="absolute top-3 end-3 z-30 min-w-[40px] min-h-[40px] rounded-full bg-[#111615]/80 text-white flex items-center justify-center cursor-pointer"
+                className="absolute top-3 end-3 z-30 min-w-[44px] min-h-[44px] rounded-full bg-[#111615]/80 text-white flex items-center justify-center cursor-pointer"
               >
                 <VideoOff className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
 
-            {/* Live Translucent AI Verification Sheet */}
             <AnimatePresence>
               {isScanning && (
                 <motion.div
@@ -476,28 +502,16 @@ export function LabelScannerClient() {
                   animate={{ y: 0, opacity: 1 }}
                   exit={{ y: "100%", opacity: 0 }}
                   transition={{ type: "spring", stiffness: 320, damping: 30 }}
-                  className="absolute inset-x-3 bottom-3 z-30 rounded-[20px] bg-white/85 backdrop-blur-xl border border-white/90 p-4 shadow-xl text-[#111615] space-y-3"
+                  className="absolute inset-x-3 bottom-3 z-30 rounded-[20px] bg-white/90 backdrop-blur-xl border border-white/90 p-4 shadow-xl text-[#111615] space-y-2.5"
                 >
                   <div className="flex items-center justify-between text-xs font-bold">
                     <span className="flex items-center gap-1.5">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#16A34A]" aria-hidden="true" />
                       <span>
-                        Verifying label{ocrProgress > 0 ? ` (${ocrProgress}%)` : "…"}
+                        Scanning label{ocrProgress > 0 ? ` (OCR ${ocrProgress}%)` : "…"}
                       </span>
                     </span>
-                    <span className="telemetry-num text-[#113F32]">{scanConfidence}%</span>
                   </div>
-
-                  {/* Animated Match-Confidence Bar */}
-                  <div className="h-2 rounded-full bg-[#111615]/10 overflow-hidden">
-                    <motion.div
-                      initial={{ width: "8%" }}
-                      animate={{ width: `${scanConfidence}%` }}
-                      transition={{ duration: 0.35 }}
-                      className="h-full rounded-full bg-gradient-to-r from-[#22C55E] to-[#D5F549]"
-                    />
-                  </div>
-
                   <ul className="space-y-1.5 text-xs">
                     {verifySteps.map((step) => (
                       <li key={step.id} className="flex items-center gap-2 font-medium">
@@ -508,17 +522,7 @@ export function LabelScannerClient() {
                         ) : (
                           <Circle className="w-4 h-4 text-[#111615]/25 shrink-0" aria-hidden="true" />
                         )}
-                        <span
-                          className={
-                            step.status === "done"
-                              ? "text-[#111615]"
-                              : step.status === "active"
-                                ? "text-[#113F32] font-bold"
-                                : "text-[#111615]/50"
-                          }
-                        >
-                          {step.label}
-                        </span>
+                        <span>{step.label}</span>
                       </li>
                     ))}
                   </ul>
@@ -527,11 +531,10 @@ export function LabelScannerClient() {
             </AnimatePresence>
           </div>
 
-          {/* Hidden File & Mobile Rear-Camera Inputs */}
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             className="hidden"
             onChange={(e) => {
               handleFileSelected(e.target.files?.[0]);
@@ -541,7 +544,7 @@ export function LabelScannerClient() {
           <input
             ref={cameraInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             capture="environment"
             className="hidden"
             onChange={(e) => {
@@ -550,7 +553,6 @@ export function LabelScannerClient() {
             }}
           />
 
-          {/* Bottom Camera Dock (3 Crisp Tactile Controls) */}
           <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
@@ -561,7 +563,6 @@ export function LabelScannerClient() {
               <span>Upload Photo</span>
             </button>
 
-            {/* Oversized Circular Emerald Shutter Button */}
             <button
               type="button"
               onClick={handleShutterClick}
@@ -596,7 +597,6 @@ export function LabelScannerClient() {
             </button>
           </div>
 
-          {/* Scan Notice / Webcam Fallback Message */}
           {(scanNotice || webcamError) && (
             <div className="rounded-2xl bg-[#113F32]/8 border border-[#113F32]/15 px-3.5 py-2.5 text-xs font-medium text-[#0B2E25] flex items-start gap-2">
               <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#113F32]" aria-hidden="true" />
@@ -604,7 +604,6 @@ export function LabelScannerClient() {
             </div>
           )}
 
-          {/* Global Presets Quick Drawer */}
           <AnimatePresence initial={false}>
             {presetDrawerOpen && (
               <motion.div
@@ -617,13 +616,13 @@ export function LabelScannerClient() {
                 <div className="pt-3 border-t border-[#111615]/10 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[#111615]">
-                      4 Global Sample Labels (Instant Offline Test)
+                      4 Global Sample Labels (Offline Test)
                     </span>
                     <button
                       type="button"
                       onClick={() => setPresetDrawerOpen(false)}
                       aria-label="Close presets"
-                      className="min-w-[32px] min-h-[32px] rounded-full flex items-center justify-center text-[#111615]/60 hover:bg-[#111615]/5 cursor-pointer"
+                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-[#111615]/70 hover:bg-[#111615]/5 cursor-pointer"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -638,7 +637,6 @@ export function LabelScannerClient() {
                           type="button"
                           onClick={() => {
                             applyPreset(preset.id);
-                            setScanConfidence(98);
                             setScanNotice(`Loaded sample preset: ${preset.productName}`);
                             setPresetDrawerOpen(false);
                           }}
@@ -686,10 +684,7 @@ export function LabelScannerClient() {
               role="alert"
               className="rounded-[20px] border-2 border-[#DC2626] bg-[#FEF2F2] p-4 flex items-start gap-3 text-[#7F1D1D]"
             >
-              <ShieldAlert
-                className="w-6 h-6 text-[#DC2626] shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
+              <ShieldAlert className="w-6 h-6 text-[#DC2626] shrink-0 mt-0.5" aria-hidden="true" />
               <div className="space-y-1 text-xs sm:text-sm">
                 <div className="font-extrabold">
                   {dict.safety.restrictedBannerTitle}: {hhpMatch.name}
@@ -700,10 +695,34 @@ export function LabelScannerClient() {
             </div>
           )}
 
-          {/* Header: Thumbnail + WHO Hazard Color Band & 45° Diamond */}
+          {/* Label Readability Summary Banner */}
+          <div className="rounded-2xl bg-white/80 border border-[#111615]/10 p-3.5 space-y-2">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#111615]/70 hc-muted">
+              {dict.scan.readabilitySummaryTitle}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {readabilityRows.map((row) => {
+                const meta = statusMeta(row.status);
+                return (
+                  <div
+                    key={row.label}
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-semibold text-[#111615] truncate">{row.label}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${meta.cls}`}
+                    >
+                      {meta.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Header: Thumbnail + WHO Hazard Diamond */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              {/* Thumbnail */}
               <div className="w-16 h-16 rounded-2xl bg-[#0B2E25] border border-white/80 shadow-sm overflow-hidden flex items-center justify-center shrink-0">
                 {scan.labelImageDataUrl ? (
                   <img
@@ -717,76 +736,78 @@ export function LabelScannerClient() {
               </div>
 
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold text-[#111615]/55 hc-muted uppercase tracking-wide">
-                    Human-in-the-Loop Check
-                  </span>
-                  {typeof scan.confidence === "number" && (
-                    <span className="telemetry-num text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#113F32]/10 text-[#113F32]">
-                      {scan.confidence}% match
-                    </span>
-                  )}
-                </div>
                 <h2 className="text-xl font-extrabold tracking-tight text-[#111615] truncate">
                   {scan.productName || "Unnamed Chemical"}
                 </h2>
                 <p className="text-xs font-medium text-[#111615]/65 hc-muted truncate">
-                  {scan.activeIngredient} • {scan.cropContext}
+                  {scan.activeIngredient || dict.scan.unreadablePlaceholder}
                 </p>
               </div>
             </div>
 
-            {/* 45° WHO Hazard Diamond Indicator */}
-            <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
-              <div
-                className="w-11 h-11 rotate-45 rounded-[6px] flex items-center justify-center shadow-md border-2 border-white"
-                style={{ backgroundColor: whoInfo.hex }}
-                title={whoInfo.bandLabel}
-              >
-                <span
-                  className="-rotate-45 text-xs font-extrabold telemetry-num"
-                  style={{ color: whoInfo.textHex }}
-                >
-                  {whoInfo.code}
-                </span>
-              </div>
-              <div className="leading-tight">
+            {whoInfo ? (
+              <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
                 <div
-                  className="text-xs font-extrabold"
-                  style={{ color: whoInfo.code === "II" ? "#92400E" : whoInfo.hex }}
+                  className="w-11 h-11 rotate-45 rounded-[6px] flex items-center justify-center shadow-md border-2 border-white"
+                  style={{ backgroundColor: whoInfo.hex }}
+                  title={whoInfo.bandLabel}
                 >
-                  {WHO_SIGNAL_WORD[whoInfo.code]}
+                  <span
+                    className="-rotate-45 text-xs font-extrabold telemetry-num"
+                    style={{ color: whoInfo.textHex }}
+                  >
+                    {whoInfo.code}
+                  </span>
                 </div>
-                <div className="text-[11px] font-semibold text-[#111615]/65 hc-muted">
-                  WHO Class {whoInfo.code}
+                <div className="leading-tight">
+                  <div
+                    className="text-xs font-extrabold"
+                    style={{ color: whoInfo.code === "II" ? "#92400E" : whoInfo.hex }}
+                  >
+                    {WHO_SIGNAL_WORD[whoInfo.code]}
+                  </div>
+                  <div className="text-[11px] font-semibold text-[#111615]/65 hc-muted">
+                    WHO Class {whoInfo.code}
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="px-3 py-1.5 rounded-full bg-[#FEE2E2] border border-[#DC2626]/40 text-[#991B1B] text-xs font-bold flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{dict.scan.statusUnreadable}</span>
+              </div>
+            )}
           </div>
 
-          {/* WHO Hazard Color Band Strip + Mandatory PPE Icons */}
+          {/* WHO Hazard Band + Provenance */}
           <div
             className="rounded-2xl p-3.5 border space-y-2.5"
             style={{
-              backgroundColor: whoInfo.bgSoftHex,
-              borderColor: whoInfo.borderHex,
+              backgroundColor: whoInfo ? whoInfo.bgSoftHex : "#FEF2F2",
+              borderColor: whoInfo ? whoInfo.borderHex : "#DC2626",
             }}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-extrabold text-[#111615]">
-                {whoInfo.bandLabel}
+                {whoInfo ? whoInfo.bandLabel : dict.scan.unreadablePlaceholder}
               </span>
               <select
-                value={scan.whoClass}
-                onChange={(e) =>
+                value={scan.whoClass ?? ""}
+                onChange={(e) => {
+                  const val = e.target.value as WhoHazardClass | "";
                   updateScan({
-                    whoClass: e.target.value as WhoHazardClass,
+                    whoClass: val === "" ? null : val,
+                    fieldStatuses: {
+                      ...statuses,
+                      whoClass: val === "" ? "unreadable" : "user_confirmed",
+                    },
                     labelVerified: false,
-                  })
-                }
+                  });
+                }}
                 aria-label="WHO Hazard Class"
-                className="min-h-[34px] px-2.5 rounded-full bg-white border border-[#111615]/15 text-xs font-bold text-[#111615] cursor-pointer"
+                className="min-h-[48px] px-3 rounded-xl bg-white border border-[#111615]/15 text-xs font-bold text-[#111615] cursor-pointer"
               >
+                <option value="">Select WHO Class…</option>
                 <option value="Ia">Class Ia (Red)</option>
                 <option value="Ib">Class Ib (Red)</option>
                 <option value="II">Class II (Yellow)</option>
@@ -794,17 +815,22 @@ export function LabelScannerClient() {
                 <option value="U">Class U (Green)</option>
               </select>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {whoInfo.ppe.map((item) => (
-                <span
-                  key={item.id}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-[#111615]/10 text-[11px] font-semibold text-[#111615]"
-                >
-                  <PpeIcon name={item.icon} className="w-3.5 h-3.5 text-[#113F32]" />
-                  <span>{item.label}</span>
-                </span>
-              ))}
-            </div>
+            {whoInfo && (
+              <div className="flex flex-wrap gap-1.5">
+                {whoInfo.ppe.map((item) => (
+                  <span
+                    key={item.id}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-[#111615]/10 text-[11px] font-semibold text-[#111615]"
+                  >
+                    <PpeIcon name={item.icon} className="w-3.5 h-3.5 text-[#113F32]" />
+                    <span>{item.label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="text-[11px] text-[#111615]/65 hc-muted">
+              {dict.safety.provenanceNote} (Ref: {WHO_SAFETY_PROVENANCE.lastVerifiedDate})
+            </p>
           </div>
 
           {/* Editable Product Name & Active Ingredient */}
@@ -816,6 +842,7 @@ export function LabelScannerClient() {
               <input
                 type="text"
                 value={scan.productName}
+                placeholder={dict.scan.unreadablePlaceholder}
                 onChange={(e) =>
                   updateScan({ productName: e.target.value, labelVerified: false })
                 }
@@ -828,38 +855,55 @@ export function LabelScannerClient() {
               </span>
               <input
                 type="text"
-                value={scan.activeIngredient}
+                value={scan.activeIngredient ?? ""}
+                placeholder={dict.scan.unreadablePlaceholder}
                 onChange={(e) =>
                   updateScan({
-                    activeIngredient: e.target.value,
+                    activeIngredient: e.target.value.trim().length > 0 ? e.target.value : null,
+                    fieldStatuses: {
+                      ...statuses,
+                      activeIngredient:
+                        e.target.value.trim().length > 0 ? "user_confirmed" : "unreadable",
+                    },
                     labelVerified: false,
                   })
                 }
-                className="w-full min-h-[48px] px-3.5 rounded-2xl bg-white/90 border border-[#111615]/15 text-sm font-semibold text-[#111615] focus-visible:outline-2 focus-visible:outline-[#113F32]"
+                className={`w-full min-h-[48px] px-3.5 rounded-2xl bg-white/90 border text-sm font-semibold text-[#111615] focus-visible:outline-2 focus-visible:outline-[#113F32] ${
+                  scan.activeIngredient === null ? "border-[#DC2626]" : "border-[#111615]/15"
+                }`}
               />
             </label>
           </div>
 
           {/* 3-Column Editable Spec Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Dosage Rate & Unit */}
-            <div className="rounded-2xl bg-white/85 border border-[#111615]/12 p-3 space-y-1.5">
+            <div
+              className={`rounded-2xl bg-white/85 border p-3 space-y-1.5 ${
+                scan.labelRatePerHa === null ? "border-[#DC2626]" : "border-[#111615]/12"
+              }`}
+            >
               <label
                 htmlFor="label-rate-input"
                 className="block text-[11px] font-bold text-[#111615]/60 hc-muted"
               >
-                Dosage Rate & Unit
+                Dosage Rate &amp; Unit
               </label>
               <input
                 id="label-rate-input"
                 type="number"
                 step="any"
                 min="0.01"
-                value={scan.labelRatePerHa}
+                placeholder="—"
+                value={scan.labelRatePerHa ?? ""}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value);
+                  const valid = Number.isFinite(val) && val > 0 ? val : null;
                   updateScan({
-                    labelRatePerHa: Number.isFinite(val) ? val : 0,
+                    labelRatePerHa: valid,
+                    fieldStatuses: {
+                      ...statuses,
+                      labelRatePerHa: valid !== null ? "user_confirmed" : "unreadable",
+                    },
                     labelVerified: false,
                   });
                 }}
@@ -874,7 +918,7 @@ export function LabelScannerClient() {
                   })
                 }
                 aria-label="Dosage unit"
-                className="w-full min-h-[34px] text-xs font-bold text-[#113F32] bg-[#113F32]/6 rounded-xl px-2 cursor-pointer"
+                className="w-full min-h-[48px] text-xs font-bold text-[#113F32] bg-[#113F32]/6 rounded-xl px-2 cursor-pointer"
               >
                 <option value="L/ha">L / ha</option>
                 <option value="mL/ha">mL / ha</option>
@@ -883,8 +927,11 @@ export function LabelScannerClient() {
               </select>
             </div>
 
-            {/* Pre-Harvest Wait (Days) */}
-            <div className="rounded-2xl bg-white/85 border border-[#111615]/12 p-3 space-y-1.5">
+            <div
+              className={`rounded-2xl bg-white/85 border p-3 space-y-1.5 ${
+                scan.preHarvestIntervalDays === null ? "border-[#DC2626]" : "border-[#111615]/12"
+              }`}
+            >
               <label
                 htmlFor="phi-days-input"
                 className="block text-[11px] font-bold text-[#111615]/60 hc-muted"
@@ -896,11 +943,17 @@ export function LabelScannerClient() {
                 type="number"
                 min="0"
                 max="365"
-                value={scan.preHarvestIntervalDays ?? 14}
+                placeholder="—"
+                value={scan.preHarvestIntervalDays ?? ""}
                 onChange={(e) => {
                   const val = parseInt(e.target.value, 10);
+                  const valid = Number.isFinite(val) && val >= 0 ? val : null;
                   updateScan({
-                    preHarvestIntervalDays: Number.isFinite(val) ? Math.max(0, val) : 0,
+                    preHarvestIntervalDays: valid,
+                    fieldStatuses: {
+                      ...statuses,
+                      preHarvestIntervalDays: valid !== null ? "user_confirmed" : "unreadable",
+                    },
                     labelVerified: false,
                   });
                 }}
@@ -911,7 +964,6 @@ export function LabelScannerClient() {
               </div>
             </div>
 
-            {/* Bottle Price (Selected Global Currency) */}
             <div className="rounded-2xl bg-white/85 border border-[#111615]/12 p-3 space-y-1.5">
               <label
                 htmlFor="bottle-price-input"
@@ -944,29 +996,57 @@ export function LabelScannerClient() {
             </div>
           </div>
 
-          {/* Human-in-the-Loop Verification Checkbox */}
+          {/* Mandatory Explicit Verification Checkbox */}
           <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#113F32]/6 border border-[#113F32]/15 cursor-pointer select-none">
             <input
               type="checkbox"
-              checked={Boolean(scan.labelVerified)}
-              onChange={(e) => updateScan({ labelVerified: e.target.checked })}
+              checked={scan.labelVerified}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                updateScan({
+                  labelVerified: checked,
+                  fieldStatuses: checked
+                    ? {
+                        labelRatePerHa:
+                          scan.labelRatePerHa !== null ? "user_confirmed" : "unreadable",
+                        activeIngredient:
+                          scan.activeIngredient !== null ? "user_confirmed" : "unreadable",
+                        whoClass: scan.whoClass !== null ? "user_confirmed" : "unreadable",
+                        preHarvestIntervalDays:
+                          scan.preHarvestIntervalDays !== null ? "user_confirmed" : "unreadable",
+                      }
+                    : {
+                        labelRatePerHa:
+                          scan.labelRatePerHa !== null ? "needs_review" : "unreadable",
+                        activeIngredient:
+                          scan.activeIngredient !== null ? "needs_review" : "unreadable",
+                        whoClass: scan.whoClass !== null ? "needs_review" : "unreadable",
+                        preHarvestIntervalDays:
+                          scan.preHarvestIntervalDays !== null ? "needs_review" : "unreadable",
+                      },
+                });
+              }}
               className="mt-0.5 w-5 h-5 rounded accent-[#0B2E25] cursor-pointer shrink-0"
             />
             <span className="text-xs sm:text-sm leading-snug text-[#111615]">
-              <strong className="font-bold">I verified these label numbers.</strong>{" "}
-              <span className="text-[#111615]/70 hc-muted">
-                AI reads label text; deterministic FAO math calculates your exact tank dose.
-              </span>
+              <strong className="font-bold">{dict.scan.verifyCheckboxLabel}</strong>
             </span>
           </label>
 
-          {/* Primary Obsidian-Black Pill CTA with Sunlit-Lime Arrow Circle */}
+          {!canContinue && (
+            <p className="text-xs font-semibold text-[#991B1B]" role="note">
+              {dict.scan.verifyBlockedHint}
+            </p>
+          )}
+
+          {/* Disabled until all required fields are valid AND user explicitly verified */}
           <button
             type="button"
+            disabled={!canContinue}
             onClick={handleConfirmAndNext}
-            className="w-full min-h-[58px] ps-6 pe-2.5 rounded-full bg-[#111615] text-white font-bold text-sm sm:text-base flex items-center justify-between gap-3 shadow-[0_14px_34px_rgba(17,22,21,0.28)] hover:bg-[#0B2E25] active:scale-[0.99] transition-all cursor-pointer"
+            className="w-full min-h-[58px] ps-6 pe-2.5 rounded-full bg-[#111615] text-white font-bold text-sm sm:text-base flex items-center justify-between gap-3 shadow-[0_14px_34px_rgba(17,22,21,0.28)] hover:bg-[#0B2E25] active:scale-[0.99] transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            <span>Confirm Label & Calibrate Nozzle</span>
+            <span>{dict.scan.confirmCta}</span>
             <span className="w-11 h-11 rounded-full bg-[#D5F549] text-[#111615] flex items-center justify-center shrink-0">
               <ArrowRight className="w-5 h-5" aria-hidden="true" />
             </span>

@@ -120,7 +120,7 @@ export function TankOrbRuler({
                   type="button"
                   dir="ltr"
                   onClick={() => onChangeTankLiters(preset.liters)}
-                  className={`min-h-[36px] px-3 rounded-full text-xs font-bold telemetry-num transition-all cursor-pointer ${
+                  className={`min-h-[48px] px-3.5 rounded-full text-xs font-bold telemetry-num transition-all cursor-pointer ${
                     active
                       ? "bg-[#D5F549] text-[#111615]"
                       : "bg-white/12 text-white hover:bg-white/20"

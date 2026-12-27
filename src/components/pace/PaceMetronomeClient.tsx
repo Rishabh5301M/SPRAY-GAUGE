@@ -291,7 +291,7 @@ export function PaceMetronomeClient() {
                 type="button"
                 onClick={() => setSoundPickerOpen((o) => !o)}
                 aria-expanded={soundPickerOpen}
-                className="min-h-[44px] px-4 rounded-full bg-white/85 border border-[#111615]/12 text-xs font-bold text-[#111615] inline-flex items-center gap-1.5 hover:bg-white cursor-pointer"
+                className="min-h-[48px] px-4 rounded-full bg-white/85 border border-[#111615]/12 text-xs font-bold text-[#111615] inline-flex items-center gap-1.5 hover:bg-white cursor-pointer"
               >
                 <Volume2 className="w-4 h-4 text-[#113F32]" aria-hidden="true" />
                 <span>Sound: {activeSoundLabel}</span>
@@ -301,7 +301,7 @@ export function PaceMetronomeClient() {
                 type="button"
                 onClick={() => setHaptics((h) => !h)}
                 aria-pressed={haptics}
-                className={`min-h-[44px] px-4 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`min-h-[48px] px-4 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   haptics
                     ? "bg-[#0B2E25] text-[#D5F549] border-[#0B2E25]"
                     : "bg-white/85 text-[#111615]/70 border-[#111615]/12"
@@ -322,7 +322,7 @@ export function PaceMetronomeClient() {
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectSound(item.id)}
-                      className={`min-h-[44px] px-3 rounded-2xl border text-xs font-bold cursor-pointer transition-all ${
+                      className={`min-h-[48px] px-3 rounded-2xl border text-xs font-bold cursor-pointer transition-all ${
                         active
                           ? "bg-[#111615] text-[#D5F549] border-[#111615]"
                           : "bg-white/85 text-[#111615] border-[#111615]/12 hover:bg-white"
@@ -379,7 +379,7 @@ export function PaceMetronomeClient() {
                 <button
                   type="button"
                   onClick={() => setMeasureMode("walk")}
-                  className={`px-3 min-h-[38px] rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-3.5 min-h-[48px] rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
                     measureMode === "walk"
                       ? "bg-[#111615] text-white"
                       : "text-[#111615]/70"
@@ -391,7 +391,7 @@ export function PaceMetronomeClient() {
                 <button
                   type="button"
                   onClick={() => setMeasureMode("tap")}
-                  className={`px-3 min-h-[38px] rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-3.5 min-h-[48px] rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
                     measureMode === "tap"
                       ? "bg-[#111615] text-white"
                       : "text-[#111615]/70"
@@ -453,10 +453,10 @@ export function PaceMetronomeClient() {
                 <button
                   type="button"
                   onClick={handleSimulateSteadyWalk}
-                  className="w-full min-h-[46px] rounded-2xl bg-[#D5F549]/85 text-[#111615] font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-[#D5F549] cursor-pointer"
+                  className="w-full min-h-[48px] rounded-2xl bg-[#D5F549]/85 text-[#111615] font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-[#D5F549] cursor-pointer"
                 >
                   <Zap className="w-4 h-4 fill-current" aria-hidden="true" />
-                  <span>Simulate Steady Field Walk (10m in 12.5s)</span>
+                  <span>Sample: 10 m in 12.5 s</span>
                 </button>
               </div>
             ) : (
@@ -617,7 +617,7 @@ export function PaceMetronomeClient() {
               onClick={() => router.push("/field")}
               className="w-full min-h-[58px] ps-6 pe-2.5 rounded-full bg-[#111615] text-white font-bold text-sm sm:text-base flex items-center justify-between gap-3 shadow-[0_14px_34px_rgba(17,22,21,0.28)] hover:bg-[#0B2E25] active:scale-[0.99] transition-all cursor-pointer"
             >
-              <span>Lock Pace &amp; Configure Field Area</span>
+              <span>Continue to field size</span>
               <span className="w-11 h-11 rounded-full bg-[#D5F549] text-[#111615] flex items-center justify-center shrink-0">
                 <ArrowRight className="w-5 h-5" aria-hidden="true" />
               </span>

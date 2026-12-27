@@ -1,18 +1,23 @@
-import { detectRestrictedChemical, RESTRICTED_HHP_LIST, type WhoHazardClass } from "@/lib/safety";
+import {
+  detectRestrictedChemical,
+  RESTRICTED_HHP_LIST,
+  type WhoHazardClass,
+} from "@/lib/safety";
 import { flOzToMl, HECTARES_PER_ACRE } from "@/lib/units";
 import type { LabelRateUnit } from "@/lib/agronomy";
+import type { LabelFieldStatuses } from "@/lib/label-validation";
 
 export interface OcrParsedLabel {
-  productName: string;
-  activeIngredient: string;
-  formulation: string;
-  labelRatePerHa: number;
-  unit: "mL" | "g" | "fl oz";
-  rateUnit: LabelRateUnit;
-  targetCrop: string;
-  whoClass: WhoHazardClass;
-  preHarvestIntervalDays: number;
-  confidence: number;
+  productName: string | null;
+  activeIngredient: string | null;
+  formulation: string | null;
+  labelRatePerHa: number | null;
+  unit: "mL" | "g" | "fl oz" | null;
+  rateUnit: LabelRateUnit | null;
+  targetCrop: string | null;
+  whoClass: WhoHazardClass | null;
+  preHarvestIntervalDays: number | null;
+  fieldStatuses: LabelFieldStatuses;
   warnings: string[];
   rawText: string;
 }
@@ -56,8 +61,8 @@ const KNOWN_CROPS = [
 ];
 
 /**
- * Enhances a base64 image on an HTML canvas (grayscale + contrast boost + sharpen-like curve)
- * so blurry or low-light bottle labels read better in OCR and Vision API.
+ * Enhances a base64 image on an HTML canvas so blurry or low-light bottle labels
+ * read more clearly in OCR and Vision API.
  */
 export async function enhanceLabelImage(
   dataUrl: string,
@@ -95,18 +100,18 @@ export async function enhanceLabelImage(
 }
 
 /**
- * Pure deterministic regex parser for raw OCR text from a pesticide label.
+ * Honest deterministic regex parser for raw OCR text from a pesticide label.
+ * NEVER fabricates defaults: any field that is missing or unreadable returns `null`.
  */
-export function parseOcrLabelText(rawText: string, ocrConfidence = 58): OcrParsedLabel {
+export function parseOcrLabelText(rawText: string): OcrParsedLabel {
   const clean = rawText.replace(/\s+/g, " ").trim();
   const lower = clean.toLowerCase();
   const warnings: string[] = [];
 
-  // 1. Dosage rate extraction
-  let labelRatePerHa = 1000;
-  let unit: "mL" | "g" | "fl oz" = "mL";
-  let rateUnit: LabelRateUnit = "mL/ha";
-  let foundRate = false;
+  // 1. Dosage rate extraction (null if not found)
+  let labelRatePerHa: number | null = null;
+  let unit: "mL" | "g" | "fl oz" | null = null;
+  let rateUnit: LabelRateUnit | null = null;
 
   const mlHaMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:ml|mL)\s*(?:\/|per)\s*(?:ha|hectare)/i);
   const lHaMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:l|lt|ltr|liter|litre)s?\s*(?:\/|per)\s*(?:ha|hectare)/i);
@@ -115,43 +120,52 @@ export function parseOcrLabelText(rawText: string, ocrConfidence = 58): OcrParse
   const flOzAcMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:fl\.?\s*oz|oz)\s*(?:\/|per)\s*(?:ac|acre)/i);
 
   if (mlHaMatch) {
-    labelRatePerHa = parseFloat(mlHaMatch[1].replace(",", "."));
-    unit = "mL";
-    rateUnit = "mL/ha";
-    foundRate = true;
+    const val = parseFloat(mlHaMatch[1].replace(",", "."));
+    if (Number.isFinite(val) && val > 0) {
+      labelRatePerHa = val;
+      unit = "mL";
+      rateUnit = "mL/ha";
+    }
   } else if (lHaMatch) {
     const liters = parseFloat(lHaMatch[1].replace(",", "."));
-    labelRatePerHa = liters * 1000;
-    unit = "mL";
-    rateUnit = "mL/ha";
-    foundRate = true;
+    if (Number.isFinite(liters) && liters > 0) {
+      labelRatePerHa = liters * 1000;
+      unit = "mL";
+      rateUnit = "mL/ha";
+    }
   } else if (gHaMatch) {
-    labelRatePerHa = parseFloat(gHaMatch[1].replace(",", "."));
-    unit = "g";
-    rateUnit = "g/ha";
-    foundRate = true;
+    const val = parseFloat(gHaMatch[1].replace(",", "."));
+    if (Number.isFinite(val) && val > 0) {
+      labelRatePerHa = val;
+      unit = "g";
+      rateUnit = "g/ha";
+    }
   } else if (kgHaMatch) {
     const kg = parseFloat(kgHaMatch[1].replace(",", "."));
-    labelRatePerHa = kg * 1000;
-    unit = "g";
-    rateUnit = "g/ha";
-    foundRate = true;
+    if (Number.isFinite(kg) && kg > 0) {
+      labelRatePerHa = kg * 1000;
+      unit = "g";
+      rateUnit = "g/ha";
+    }
   } else if (flOzAcMatch) {
     const flOzPerAc = parseFloat(flOzAcMatch[1].replace(",", "."));
-    labelRatePerHa = Math.round(flOzToMl(flOzPerAc) / HECTARES_PER_ACRE);
-    unit = "fl oz";
-    rateUnit = "mL/ha";
-    foundRate = true;
-  } else {
-    warnings.push("Could not detect dosage rate automatically — please verify and enter manually.");
+    if (Number.isFinite(flOzPerAc) && flOzPerAc > 0) {
+      labelRatePerHa = Math.round(flOzToMl(flOzPerAc) / HECTARES_PER_ACRE);
+      unit = "fl oz";
+      rateUnit = "mL/ha";
+    }
   }
 
-  // 2. Formulation code
-  const formMatch = clean.match(/\b(SC|EC|WP|SL|WDG|WG|SG|CS|EW|GR)\b/);
-  const formulation = formMatch ? formMatch[1].toUpperCase() : "SC";
+  if (labelRatePerHa === null) {
+    warnings.push("Dosage rate unreadable — enter directly from physical bottle label.");
+  }
 
-  // 3. Active ingredient keyword detection
-  let activeIngredient = "Check bottle label";
+  // 2. Formulation code (null if not found)
+  const formMatch = clean.match(/\b(SC|EC|WP|SL|WDG|WG|SG|CS|EW|GR)\b/);
+  const formulation = formMatch ? formMatch[1].toUpperCase() : null;
+
+  // 3. Active ingredient keyword detection (null if not matched)
+  let activeIngredient: string | null = null;
   for (const kw of KNOWN_ACTIVE_KEYWORDS) {
     if (lower.includes(kw)) {
       activeIngredient = kw
@@ -161,19 +175,19 @@ export function parseOcrLabelText(rawText: string, ocrConfidence = 58): OcrParse
       break;
     }
   }
-  if (activeIngredient === "Check bottle label") {
-    warnings.push("Active ingredient not matched — confirm directly against the bottle.");
+  if (activeIngredient === null) {
+    warnings.push("Active ingredient unreadable — enter directly from physical bottle label.");
   }
 
-  // 4. Product name heuristic (first meaningful short line)
+  // 4. Product name heuristic (null if no readable text line)
   const lines = rawText
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l.length >= 3 && l.length <= 42);
-  const productName = lines[0] || (activeIngredient !== "Check bottle label" ? `${activeIngredient} ${formulation}` : "Scanned Chemical Label");
+    .filter((l) => l.length >= 3 && l.length <= 48 && /[a-zA-Z]{2,}/.test(l));
+  const productName = lines.length > 0 ? lines[0] : null;
 
-  // 5. Crop keyword detection
-  let targetCrop = "General Crop";
+  // 5. Crop keyword detection (null if not found)
+  let targetCrop: string | null = null;
   for (const crop of KNOWN_CROPS) {
     if (lower.includes(crop)) {
       targetCrop = crop.charAt(0).toUpperCase() + crop.slice(1);
@@ -181,8 +195,8 @@ export function parseOcrLabelText(rawText: string, ocrConfidence = 58): OcrParse
     }
   }
 
-  // 6. WHO hazard class hint
-  let whoClass: WhoHazardClass = "II";
+  // 6. WHO hazard class hint (null if not stated — NEVER default to II)
+  let whoClass: WhoHazardClass | null = null;
   if (/\b(class\s*ia|extremely\s*hazardous|very\s*toxic)\b/i.test(clean)) {
     whoClass = "Ia";
   } else if (/\b(class\s*ib|highly\s*hazardous|toxic)\b/i.test(clean)) {
@@ -195,43 +209,61 @@ export function parseOcrLabelText(rawText: string, ocrConfidence = 58): OcrParse
     whoClass = "II";
   }
 
-  // 7. Pre-harvest interval (PHI)
-  let preHarvestIntervalDays = 14;
-  const phiMatch = clean.match(/(?:phi|pre[-\s]?harvest(?:\s*interval)?)\D{0,12}(\d{1,3})\s*(?:day|d\b)/i);
+  // 7. Pre-harvest interval (PHI) (null if not stated — NEVER default to 14)
+  let preHarvestIntervalDays: number | null = null;
+  const phiMatch = clean.match(
+    /(?:phi|pre[-\s]?harvest(?:\s*interval)?)\D{0,12}(\d{1,3})\s*(?:day|d\b)/i
+  );
   if (phiMatch) {
-    preHarvestIntervalDays = Math.min(365, parseInt(phiMatch[1], 10));
+    const parsedPhi = parseInt(phiMatch[1], 10);
+    if (Number.isFinite(parsedPhi) && parsedPhi >= 0 && parsedPhi <= 365) {
+      preHarvestIntervalDays = parsedPhi;
+    }
   }
 
-  // 8. Check HHP watchlist
-  const hhpMatch = detectRestrictedChemical(`${productName} ${activeIngredient} ${clean}`);
+  // 8. Check global HHP watchlist
+  const hhpMatch = detectRestrictedChemical(
+    `${productName ?? ""} ${activeIngredient ?? ""} ${clean}`
+  );
   if (hhpMatch) {
+    whoClass = whoClass ?? hhpMatch.whoClass;
     warnings.unshift(
       `GLOBAL HHP ALERT: ${hhpMatch.name} (${hhpMatch.status.replace("_", " ")}) — ${hhpMatch.reason}`
     );
   }
 
-  const adjustedConfidence = Math.round(
-    Math.max(20, Math.min(92, (foundRate ? ocrConfidence + 10 : ocrConfidence - 12)))
-  );
+  if (whoClass === null) {
+    warnings.push("WHO hazard class unreadable — check the colored band on the bottle.");
+  }
+  if (preHarvestIntervalDays === null) {
+    warnings.push("Pre-harvest wait (PHI) unreadable — enter days from physical bottle.");
+  }
+
+  const fieldStatuses: LabelFieldStatuses = {
+    labelRatePerHa: labelRatePerHa !== null ? "detected" : "unreadable",
+    activeIngredient: activeIngredient !== null ? "detected" : "unreadable",
+    whoClass: whoClass !== null ? "detected" : "unreadable",
+    preHarvestIntervalDays: preHarvestIntervalDays !== null ? "detected" : "unreadable",
+  };
 
   return {
     productName,
     activeIngredient,
     formulation,
-    labelRatePerHa: Math.max(0.01, labelRatePerHa),
+    labelRatePerHa,
     unit,
     rateUnit,
     targetCrop,
-    whoClass: hhpMatch ? hhpMatch.whoClass : whoClass,
+    whoClass,
     preHarvestIntervalDays,
-    confidence: adjustedConfidence,
+    fieldStatuses,
     warnings,
     rawText: clean.slice(0, 600),
   };
 }
 
 /**
- * Runs client-side Tesseract.js OCR dynamically (keeps initial bundle lean).
+ * Runs client-side Tesseract.js OCR dynamically (lazy-loads language data on demand).
  */
 export async function runClientOcr(
   imageDataUrl: string,
@@ -246,7 +278,5 @@ export async function runClientOcr(
     },
   });
 
-  const text = result.data.text || "";
-  const confidence = typeof result.data.confidence === "number" ? result.data.confidence : 55;
-  return parseOcrLabelText(text, confidence);
+  return parseOcrLabelText(result.data.text || "");
 }

@@ -51,36 +51,41 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Glass & Instrument Surfaces */
+/* Outdoor-first Glass & Instrument Surfaces (high readability by default) */
 .glass-card {
-  background-color: rgba(255, 255, 255, 0.70);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.80);
-  border-radius: 28px;
-  box-shadow: 0 12px 40px rgba(12, 36, 26, 0.07);
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(11, 46, 37, 0.14);
+  border-radius: 24px;
+  box-shadow: 0 10px 30px rgba(12, 36, 26, 0.06);
 }
 
 .forest-instrument {
   background-image: linear-gradient(135deg, #0B2E25 0%, #113F32 52%, #175745 100%);
   color: #FFFFFF;
-  border-radius: 30px;
-  box-shadow: 0 18px 48px rgba(11, 46, 37, 0.22);
+  border-radius: 28px;
+  box-shadow: 0 16px 40px rgba(11, 46, 37, 0.18);
 }
 
 .obsidian-card {
   background-color: #111615;
   color: #FFFFFF;
-  border-radius: 28px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 16px 40px rgba(17, 22, 21, 0.22);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 34px rgba(17, 22, 21, 0.20);
 }
 
 .savings-wallet {
   background-image: linear-gradient(135deg, #FFD1A9 0%, #FCE7B2 48%, #B9F3CC 100%);
   color: #111615;
-  border-radius: 28px;
-  box-shadow: 0 14px 36px rgba(12, 36, 26, 0.10);
+  border-radius: 24px;
+  box-shadow: 0 12px 30px rgba(12, 36, 26, 0.09);
+}
+
+/* Optional Large Text Mode for low-vision & older users */
+html.text-large {
+  font-size: 112.5%;
 }
 
 /* Outdoor High-Contrast Mode (WCAG AAA >= 7:1) */
@@ -150,17 +155,22 @@ html.high-contrast input:focus-visible {
   outline-offset: 2px;
 }
 
-@keyframes limePulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(213, 245, 73, 0.55), 0 0 18px rgba(213, 245, 73, 0.35);
-  }
-  50% {
-    box-shadow: 0 0 0 5px rgba(213, 245, 73, 0.12), 0 0 26px rgba(213, 245, 73, 0.55);
-  }
+/* Calm accent button (removed continuous breathing glow) */
+.lime-glow-btn {
+  border: 1px solid rgba(17, 22, 21, 0.18);
+  box-shadow: 0 2px 8px rgba(12, 36, 26, 0.10);
 }
 
-.lime-glow-btn {
-  animation: limePulse 3.2s ease-in-out infinite;
+/* Respect user's reduced-motion preference globally */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 html.high-contrast .lime-glow-btn {
